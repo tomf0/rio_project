@@ -11,13 +11,17 @@ What it does, in order:
   3. Matches the 100 MMLU-Redux-2.0 items per subtask back to MMLU by question text (Redux
      is in a different order and has cosmetic text differences: non-breaking spaces, a
      mangled apostrophe). Only items Redux labelled "ok" are eligible.
-  4. Samples N_PER_SUBTASK eligible items per subtask with a fixed seed. The same items are
-     used in every language, which is what makes the design paired.
+  4. Takes every eligible item (PILOT_PLAN_v2: N_PER_SUBTASK = None; v1 sampled 50 per subtask
+     with a fixed seed). The same items are used in every language: the design is paired.
   5. Writes one JSON line per item to data/items.jsonl. That file is committed: every run
      reads it, so the sample can never silently change.
 
 To add a language: add its MMMLU file to MMMLU_FILES and rebuild (the English items do not
-change, because sampling depends only on MMLU + Redux).
+change, because the selection depends only on MMLU + Redux). Rebuilding refuses to overwrite
+data/items.jsonl if any item already in it would change (id, gold, or text in a language it has).
+
+MMMLU CSVs are read with every cell as a string and no NA parsing: pandas would otherwise turn
+options such as "None" or "NA" into NaN.
 """
 
 from __future__ import annotations
@@ -46,12 +50,14 @@ SUBTASKS = {
 }
 
 # Language code -> file in openai/MMMLU. English comes from cais/mmlu instead.
-MMMLU_FILES = {
+MMMLU_FILES = {  # names checked against the openai/MMMLU repo, 2026-11-29
     "sw": "test/mmlu_SW-KE.csv",
-    # "yo": "test/mmlu_YO-NG.csv",  # example of how to add a language
+    "zh": "test/mmlu_ZH-CN.csv",
+    "bn": "test/mmlu_BN-BD.csv",
+    "yo": "test/mmlu_YO-NG.csv",  # optional language (PILOT_PLAN_v2 3.1)
 }
 
-N_PER_SUBTASK = 50
+N_PER_SUBTASK = None  # None = every Redux-ok item; v1 used 50
 SEED = 20261120  # date the sample was drawn; any fixed number would do
 LETTERS = "ABCD"
 
@@ -106,7 +112,7 @@ def load_mmmlu(lang: str) -> dict[str, list[dict]]:
     """subtask -> rows in file order, for one MMMLU language."""
     import pandas as pd
 
-    df = pd.read_csv(_download("openai/MMMLU", MMMLU_FILES[lang]))
+    df = pd.read_csv(_download("openai/MMMLU", MMMLU_FILES[lang]), dtype=str, keep_default_na=False)
     # Known label bug (seen in SW_KE): college_mathematics is labelled
     # "college_mathematics_test.csv_sw-KE.csv". Strip anything after "_test.csv".
     df["Subject"] = df["Subject"].str.replace(r"_test\.csv.*$", "", regex=True)
@@ -162,7 +168,8 @@ def build_items(langs: list[str] = tuple(MMMLU_FILES)) -> list[Item]:
                 raise ValueError(f"{lang} {subtask}: answer letters disagree at rows {bad[:10]}")
         labels = match_redux(mmlu, load_redux(subtask))
         eligible = sorted(i for i, lab in labels.items() if lab == "ok")
-        chosen = sorted(rng.sample(eligible, min(N_PER_SUBTASK, len(eligible))))
+        n = len(eligible) if N_PER_SUBTASK is None else min(N_PER_SUBTASK, len(eligible))
+        chosen = sorted(rng.sample(eligible, n))
         print(f"{subtask:24} {kind:9} MMLU {len(mmlu):3}  Redux-matched {len(labels):3}  "
               f"ok {len(eligible):3}  sampled {len(chosen)}")
         for i in chosen:
@@ -179,8 +186,23 @@ def load_items(path: Path = ITEMS_PATH) -> list[Item]:
         return [Item(**json.loads(line)) for line in f]
 
 
+def check_unchanged(old: list[Item], new: list[Item]) -> None:
+    """Every old item must still be there with the same gold letter and identical text in each
+    language the old file had. Raises otherwise."""
+    by_id = {it.item_id: it for it in new}
+    for o in old:
+        n = by_id.get(o.item_id)
+        if n is None:
+            raise ValueError(f"{o.item_id} would disappear")
+        if n.gold != o.gold or any(n.text.get(lang) != t for lang, t in o.text.items()):
+            raise ValueError(f"{o.item_id} would change")
+    print(f"check: all {len(old)} existing items unchanged (languages {sorted(old[0].text)})")
+
+
 if __name__ == "__main__":
     items = build_items()
+    if ITEMS_PATH.exists():
+        check_unchanged(load_items(), items)
     ITEMS_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(ITEMS_PATH, "w", encoding="utf-8") as f:
         for it in items:
