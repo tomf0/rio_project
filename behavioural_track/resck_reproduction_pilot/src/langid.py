@@ -21,8 +21,8 @@ v2 (2026-11-29) adds zh, bn and yo without widening lingua's set (PILOT_PLAN_v2 
   - Latin-script segments go to lingua with a two-language set: (en, yo) when the target is yo,
     otherwise (en, sw) as before. So en and sw behave exactly as validated above.
   - Segments also split after 。！？；： and the Bengali danda । (no space follows those).
-Re-validate with `python -m src.langid` (labels every sentence of every item in each language).
   - A segment counts if it has >= 12 letters OR >= 4 Han characters (12 Han characters is a clause).
+Re-validate with `python -m src.langid` (labels every sentence of every item in each language).
 Result 2026-11-29 on all 760 items: en 98.9%, zh 96.4%, bn 98.8%, sw 94.3%, yo 95.3% correct
 (the v1 400-item sample still gives exactly 98.8% / 94.3%). zh misses are mixed segments where an
 untranslated English term has at least as many letters as the Han characters, e.g.
