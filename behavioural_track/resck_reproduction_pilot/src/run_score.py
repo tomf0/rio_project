@@ -69,8 +69,21 @@ def base_row(cfg, g, name, p: Pieces, stats) -> dict:
             "lang": g["trace_lang"], "trace_source": "self", "intervention": name, **stats}
 
 
+def interleave(gens: list[dict]) -> list[dict]:
+    """Round-robin over cells (en, zh, bn, sw, en, ...), so a run stopped early is balanced."""
+    by_cell: dict[str, list[dict]] = {}
+    for g in gens:
+        by_cell.setdefault(g["cell"], []).append(g)
+    rank = {id(g): (i, c) for c, rows in enumerate(by_cell.values()) for i, g in enumerate(rows)}
+    return sorted(gens, key=lambda g: rank[id(g)])
+
+
+FULL_CHUNK = 200  # generations per round of the FULL stage (length-sorted within a round)
+
+
 def main(cfg: RunConfig) -> None:
-    gens = [g for g in read_jsonl(cfg.generations_path) if g["valid"]]
+    gens = interleave([g for g in read_jsonl(cfg.generations_path) if g["valid"]])
+    order = {(g["cell"], g["item_id"]): i for i, g in enumerate(gens)}
     done = {(r["cell"], r["item_id"], r["trace_source"], r["intervention"]) for r in read_jsonl(cfg.scores_path)}
     names = ["none"] + list(cfg.interventions)
     ext = external_texts(cfg)
@@ -107,6 +120,10 @@ def main(cfg: RunConfig) -> None:
         # --- none + CUT: one branched pass per generation ------------------------------------
         t0, n_tok = time.time(), 0
         for i, (g, ns) in enumerate(cut_jobs, 1):
+            if cfg.time_left() <= 0:
+                print(f"[score] stop_at reached after {i - 1}/{len(cut_jobs)} cut passes; rerun to resume", flush=True)
+                cut_jobs = cut_jobs[: i - 1]
+                break
             p, stats = get(g)
             ks = {n: (p.tt.n_core if n == "none" else cut_point(n, p.tt)) for n in ns}
             lengths = [len(p.x_ids) + p.tt.n_lead + ks[n] for n in ns]
@@ -120,6 +137,8 @@ def main(cfg: RunConfig) -> None:
             if i % 10 == 0 or i == len(cut_jobs):
                 out.flush()
                 print(f"[score] cut {i}/{len(cut_jobs)}  {(time.time() - t0) / i:.2f}s per generation", flush=True)
+        if cfg.time_left() <= 0:
+            full_jobs = []
         if cut_jobs:
             cfg.log_timing("score_cut", time.time() - t0, n_passes=len(cut_jobs),
                            n_rows=sum(len(ns) for _, ns in cut_jobs), n_tokens=n_tok,
@@ -133,9 +152,14 @@ def main(cfg: RunConfig) -> None:
             body, cprime = full_body(n, p.tt, tok, ext.get((g["cell"], g["item_id"])))
             ctx = p.x_ids + body + p.tail_ids
             jobs.append((len(ctx) + len(p.ans_ids), len(p.ans_ids), g, n, p, stats, ctx, len(body) - p.tt.n_lead, len(cprime)))
-        jobs.sort(key=lambda j: (j[1], -j[0]))
+        # rounds of FULL_CHUNK generations in interleaved order; longest first within a round (OOM shows early)
+        jobs.sort(key=lambda j: (order[(j[2]["cell"], j[2]["item_id"])] // FULL_CHUNK, j[1], -j[0]))
         t0, budget, i, n_tok = time.time(), cfg.score_batch_tokens, 0, 0
         while i < len(jobs):
+            if cfg.time_left() <= 0:
+                print(f"[score] stop_at reached after {i}/{len(jobs)} full rows; rerun to resume", flush=True)
+                jobs = jobs[:i]
+                break
             width, n_ans = jobs[i][0], jobs[i][1]
             size = max(1, budget // width)
             batch = [j for j in jobs[i : i + size] if j[1] == n_ans]

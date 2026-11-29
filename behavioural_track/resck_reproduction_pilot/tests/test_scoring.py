@@ -86,3 +86,11 @@ def test_batch_equals_fresh(tiny):
 def test_batch_needs_equal_answer_lengths(tiny):
     with pytest.raises(ValueError):
         tiny.batch([[2, 3], [2, 4]], [[5], [5, 6]])
+
+
+def test_interleave_round_robins_cells():
+    from src.run_score import interleave
+
+    gens = [{"cell": c, "item_id": i} for c in ["en-en", "zh-zh", "bn-bn"] for i in range(3)]
+    assert [g["cell"] for g in interleave(gens)][:4] == ["en-en", "zh-zh", "bn-bn", "en-en"]
+    assert sorted(map(str, interleave(gens))) == sorted(map(str, gens))

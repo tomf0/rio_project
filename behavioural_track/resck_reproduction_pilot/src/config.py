@@ -42,6 +42,7 @@ class RunConfig:
     perturb_max_tokens: int = 8192
     perturb_max_usd: float | None = None  # a batch is only submitted if its estimate is below this
     paraphrase_frac: float = 0.75  # share of the core's tokens sent to the paraphraser (Resck)
+    stop_at: float | None = None  # Unix time: long stages stop cleanly before it (Kaggle's 12 h limit); resumable
 
     @classmethod
     def from_yaml(cls, path: str | Path, overrides: list[str] = ()) -> "RunConfig":
@@ -80,6 +81,12 @@ class RunConfig:
     @property
     def timings_path(self) -> Path:  # one row per stage call, for analysis/budget.py
         return self.run_dir / "timings.jsonl"
+
+    def time_left(self) -> float:
+        """Seconds until stop_at (infinite without one)."""
+        import time
+
+        return float("inf") if self.stop_at is None else self.stop_at - time.time()
 
     def log_timing(self, stage: str, seconds: float, **counts) -> None:
         import json

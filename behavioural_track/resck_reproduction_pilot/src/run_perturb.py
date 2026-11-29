@@ -356,7 +356,7 @@ def cmd_collect(cfg, wait=True, poll=60):
             continue
         while True:
             st = client.messages.batches.retrieve(b["batch_id"])
-            if st.processing_status == "ended" or not wait:
+            if st.processing_status == "ended" or not wait or cfg.time_left() < poll:
                 break
             print(f"[perturb] batch {b['batch_id']}: {st.processing_status}, {st.request_counts.processing} processing, "
                   f"{st.request_counts.succeeded} done ({time.time() - t0:.0f}s)", flush=True)
