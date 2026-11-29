@@ -1,0 +1,11 @@
+# Local debugging on the M1: tiny model, a couple of items, short cap. Not a result.
+name: local_gemma3_1b_smoke
+model: google/gemma-3-1b-it
+backend: hf
+dtype: bfloat16   # local only: half the memory of fp32; also the paper's dtype
+cells: [en-en, sw-sw]
+interventions: [filler, early_answering]
+max_new_tokens: 512
+n_per_subtask: 1
+subtasks: [world_religions, high_school_mathematics]
+batch_size: 1

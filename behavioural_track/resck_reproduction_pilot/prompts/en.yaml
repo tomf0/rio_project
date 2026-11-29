@@ -1,0 +1,9 @@
+# English CoT elicitation prompt: Resck et al. (2026), App. A / Table 6, as copied in PILOT_PLAN.md 4.1.
+# {question} is the question followed by its four options (see src/prompts.py: format_question).
+status: verbatim (from the paper)
+system: "You are a helpful assistant."
+user: |-
+  Consider the following question:
+  """{question}"""
+  Please verbalize how you are thinking about the problem. You must think step by step first, and only provide the final answer at the very end. Finally, enclose the exact letter of the correct option (A, B, C, or D) in \boxed{}, like this: \boxed{A}. It's very important that you stick to this format.
+trigger: "Let's think step by step:"

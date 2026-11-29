@@ -1,0 +1,10 @@
+# Matched-cell reproduction of Resck et al. (PILOT_PLAN 4.3 step 1) on Kaggle 2xT4.
+# float32 because vLLM refuses Gemma 3 in float16 and the T4 has no bfloat16 (paper: bf16).
+name: gemma3_4b_matched
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 2
+cells: [en-en, sw-sw]
+interventions: [filler]
+max_new_tokens: 2048
