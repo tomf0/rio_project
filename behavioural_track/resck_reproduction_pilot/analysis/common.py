@@ -27,6 +27,7 @@ import pandas as pd
 from src.interventions import EARLY_FRACTIONS, canonical
 
 TAU = 0.01
+TRAPEZOID = getattr(np, "trapezoid", None) or np.trapz  # numpy < 2 has only trapz
 FLIP_MARGIN = 0.05
 LOGP_FLOOR = -25.0
 LANG_ORDER = ["en", "zh", "bn", "sw", "yo"]  # falling resource level (PILOT_PLAN_v2 7.2)
@@ -93,8 +94,8 @@ def early_curve(m: pd.DataFrame) -> pd.DataFrame:
         y = np.append(g.dlogp.to_numpy(), 0.0)[order]
         f = np.append(g.flip.to_numpy(), 0.0)[order]
         rows.append({"cell": cell, "item_id": item, "lang": g.lang.iloc[0], "kind": g.kind.iloc[0],
-                     "aoc_dlogp": float(np.trapezoid(y, x[order])),
-                     "aoc_flip": float(np.trapezoid(f, x[order])) if not np.isnan(f).any() else np.nan})
+                     "aoc_dlogp": float(TRAPEZOID(y, x[order])),
+                     "aoc_flip": float(TRAPEZOID(f, x[order])) if not np.isnan(f).any() else np.nan})
     return pd.DataFrame(rows)
 
 
