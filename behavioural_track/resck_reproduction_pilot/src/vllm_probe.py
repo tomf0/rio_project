@@ -22,11 +22,14 @@ import time
 
 from .config import RunConfig
 
+# vLLM's warm-up peak grows with max_batched_tokens (fp32 logits over the 262k vocabulary for every
+# token of a step): 8192 -> ~4.3 GiB, 4096 -> 2.54 GiB per GPU on Kaggle, leaving 0.26 / 0.77 GiB
+# for the KV cache (one 6144-token request needs 0.83 GiB). 1024 leaves ~3.5 GiB.
 CANDIDATES = [  # (name, config overrides); vLLM is patched first (src/patch_vllm_t4.py)
-    ("eager, 64 seqs, mem 0.95", ["vllm_eager=true", "vllm_max_num_seqs=64", "vllm_max_batched_tokens=4096", "vllm_gpu_mem=0.95"]),
-    ("graphs, 64 seqs, mem 0.95", ["vllm_max_num_seqs=64", "vllm_max_batched_tokens=4096", "vllm_gpu_mem=0.95"]),
-    ("eager, 32 seqs, mem 0.97", ["vllm_eager=true", "vllm_max_num_seqs=32", "vllm_max_batched_tokens=2048", "vllm_gpu_mem=0.97"]),
-    ("patched + eager", ["vllm_eager=true"]),
+    ("graphs, 1024 tok/step", ["vllm_max_num_seqs=64", "vllm_max_batched_tokens=1024", "vllm_gpu_mem=0.95"]),
+    ("eager, 1024 tok/step", ["vllm_eager=true", "vllm_max_num_seqs=64", "vllm_max_batched_tokens=1024", "vllm_gpu_mem=0.95"]),
+    ("eager, 512 tok/step, len 4608", ["vllm_eager=true", "vllm_max_num_seqs=32", "vllm_max_batched_tokens=512",
+                                       "vllm_gpu_mem=0.95", "max_model_len=4608"]),
 ]
 SHOW = re.compile(r"Error|error:|shared memory|KV cache|memory|Using .*[Bb]ackend|backend|concurrency|not supported|"
                   r"File \".*(attention|triton|inductor|flex|sampler)")
@@ -55,6 +58,9 @@ def child(cfg: RunConfig) -> None:
     n = sum(len(o.outputs[0].token_ids) for o in outs)
     print(f"PROBE_RESULT {json.dumps({'load_s': round(load_s), 'gen_tokens': n, 'gen_s': round(dt, 1), 'tok_per_s': round(n / dt)})}"
           f"\nPROBE_TEXT {outs[0].outputs[0].text[:200]!r}", flush=True)
+    import os
+
+    os._exit(0)  # skip vLLM's shutdown (it can hang or fail after the work is done)
 
 
 def main(cfg_path: str, args: list[str]) -> None:
@@ -76,7 +82,7 @@ def main(cfg_path: str, args: list[str]) -> None:
                            capture_output=True, text=True, timeout=1800)
         lines = (r.stdout + "\n" + r.stderr).splitlines()
         result = [l for l in lines if l.startswith("PROBE_")]
-        if r.returncode == 0 and result:
+        if any(l.startswith("PROBE_RESULT") for l in result):
             print("\n".join(result))
             print(f"WORKS ({time.time() - t0:.0f} s). Set VLLM_ARGS = \"{' '.join(settings)}\"", flush=True)
             return

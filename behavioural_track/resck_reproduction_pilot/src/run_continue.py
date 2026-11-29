@@ -53,9 +53,21 @@ def main(cfg: RunConfig) -> None:
     tok = backend.tokenizer
     prompts = [tok(g["prompt"], add_special_tokens=False)["input_ids"]
                + tok(split_cot(g["cot"])[0] + para, add_special_tokens=False)["input_ids"] for g, para in todo]
-    step = len(todo) if cfg.backend == "vllm" else cfg.batch_size
+    # vLLM rejects a prompt longer than max_model_len, and that would stop the whole batch: such rows
+    # (a runaway paraphrase) are written as invalid instead of generated.
+    limit = cfg.max_model_len - 64
+    fits = [len(ids) <= limit for ids in prompts]
+    too_long = [t for t, ok in zip(todo, fits) if not ok]
+    todo = [t for t, ok in zip(todo, fits) if ok]
+    prompts = [ids for ids, ok in zip(prompts, fits) if ok]
+    step = max(1, len(todo) if cfg.backend == "vllm" else cfg.batch_size)
     t_all, n_valid, n_gen = time.time(), 0, 0
     with open(cfg.continuations_path, "a", encoding="utf-8") as out:
+        for g, para in too_long:
+            row = {**continuation_row(g, para, "", 0, "not_run"), "invalid_reason": f"prompt over {limit} tokens"}
+            out.write(json.dumps(row, ensure_ascii=False) + "\n")
+        if too_long:
+            print(f"[cont] {len(too_long)} prompts over {limit} tokens written as invalid", flush=True)
         for start in range(0, len(todo), step):
             batch, ids = todo[start : start + step], prompts[start : start + step]
             for (g, para), gen in zip(batch, backend.generate_ids(ids)):
