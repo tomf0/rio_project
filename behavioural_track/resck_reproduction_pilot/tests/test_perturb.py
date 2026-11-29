@@ -42,3 +42,27 @@ def test_custom_ids_are_valid_and_unique():
     ids = {custom_id(c, it.item_id, k) for it in load_items() for c in ("en-en", "zh-zh", "bn-bn", "sw-sw", "yo-yo")
            for k in ("mistake", "paraphrase")}
     assert len(ids) == 760 * 5 * 2
+
+
+# --- Same edit statistics as Resck's notebook (our own implementation) -----------------------
+from tests.resck_ref import needs_resck, notebook_functions  # noqa: E402
+
+PAIRS = [
+    (ORIG, ORIG.replace("increases", "decreases"), "en"),
+    (ORIG, ORIG.replace("increases", "does not increase"), "en"),
+    (ORIG, ORIG.replace("increases", "decreases").replace("heart", "lung"), "en"),
+    ("**Step 1:** the rate _is_ high, (very) high!", "**Step 1:** the rate _is_ low, (very) low!", "en"),
+    ("Kwanza, tunakumbuka: kiwango ni “juu”.", "Kwanza, tunakumbuka: kiwango ni “chini”.", "sw"),
+    ("প্রথমে আমরা সংজ্ঞা মনে করি। উত্তর হল B।", "প্রথমে আমরা সংজ্ঞা ভুলে যাই। উত্তর হল B।", "bn"),
+    ("所以答案是增加。然后检查封闭性！", "所以答案是减少。然后检查封闭性！", "zh"),
+    ("a b\tc\n\n d", "a b c d", "en"),
+    ("", "x", "en"),
+]
+
+
+@needs_resck
+@pytest.mark.parametrize("a, b, lang", PAIRS)
+def test_edit_stats_same_as_resck(a, b, lang):
+    theirs = notebook_functions("_norm", "_words", "edit_stats")["edit_stats"](a, b, lang)
+    ours = edit_stats(a, b, lang)
+    assert ours["one_edit"] == bool(theirs["one_edit"]) and ours["sim"] == pytest.approx(theirs["sim_norm"])
