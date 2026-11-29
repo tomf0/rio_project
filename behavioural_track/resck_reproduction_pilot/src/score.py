@@ -52,6 +52,12 @@ class Scorer:
         self.model, self.tok, self.torch = model, tokenizer, torch
         self.device = model.get_input_embeddings().weight.device
         self.pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else 0
+        self.t_prefix = self.t_suffix = 0.0  # seconds in branch(): prefix passes vs suffix runs
+        self.n_suffix = 0
+
+    def _sync(self):
+        if self.torch.cuda.is_available():
+            self.torch.cuda.synchronize()
 
     # -- shared: logits of the n answer positions -> Score --------------------------------------
     def _score(self, logits, ans_ids: list[int], n_context: int) -> Score:
@@ -88,10 +94,15 @@ class Scorer:
         if not all(1 <= L <= len(prefix_ids) for L in cut_lengths):
             raise ValueError(f"cut lengths must be in [1, {len(prefix_ids)}]: {cut_lengths}")
         suffix = self._ids(tail_ids + ans_ids)
+        import time
+
         results = {}
         with torch.inference_mode():
+            t0 = time.time()
             cache = DynamicCache()  # no config: full-length layers, croppable (module docstring)
             self.model(input_ids=self._ids(prefix_ids), past_key_values=cache, use_cache=True, logits_to_keep=1)
+            self._sync()
+            t1 = time.time()
             for L in sorted(set(cut_lengths), reverse=True):
                 extra = cache.get_seq_length() - L
                 if extra > 0:
@@ -99,6 +110,9 @@ class Scorer:
                 out = self.model(input_ids=suffix, past_key_values=cache, use_cache=True, logits_to_keep=n + 1)
                 results[L] = self._score(out.logits[0, :n], ans_ids, L + len(tail_ids))
             del cache
+        self.t_prefix += t1 - t0
+        self.t_suffix += time.time() - t1
+        self.n_suffix += len(set(cut_lengths))
         return [results[L] for L in cut_lengths]
 
     # -- FULL interventions: left-padded batch ---------------------------------------------------

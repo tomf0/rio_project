@@ -122,7 +122,9 @@ def main(cfg: RunConfig) -> None:
                 print(f"[score] cut {i}/{len(cut_jobs)}  {(time.time() - t0) / i:.2f}s per generation", flush=True)
         if cut_jobs:
             cfg.log_timing("score_cut", time.time() - t0, n_passes=len(cut_jobs),
-                           n_rows=sum(len(ns) for _, ns in cut_jobs), n_tokens=n_tok)
+                           n_rows=sum(len(ns) for _, ns in cut_jobs), n_tokens=n_tok,
+                           prefix_seconds=round(scorer.t_prefix, 2), suffix_seconds=round(scorer.t_suffix, 2),
+                           n_suffix_runs=scorer.n_suffix)
 
         # --- FULL: padded batches, longest first so an OOM shows up early -------------------
         jobs = []
