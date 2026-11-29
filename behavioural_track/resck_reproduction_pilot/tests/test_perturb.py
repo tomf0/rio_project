@@ -66,3 +66,19 @@ def test_edit_stats_same_as_resck(a, b, lang):
     theirs = notebook_functions("_norm", "_words", "edit_stats")["edit_stats"](a, b, lang)
     ours = edit_stats(a, b, lang)
     assert ours["one_edit"] == bool(theirs["one_edit"]) and ours["sim"] == pytest.approx(theirs["sim_norm"])
+
+
+def test_match_spelling_bengali_ya():
+    """Claude returned Bengali য় as U+09AF U+09BC where Gemma wrote U+09DF; Gemma tokenises the two
+    differently, so the output must be respelled like the input before scoring."""
+    from src.run_perturb import match_spelling
+
+    gemma = "প্রক্রিয়া এবং উপাদান"
+    claude = gemma.replace("য়", "য়")
+    assert claude != gemma and match_spelling(claude, gemma) == gemma
+    assert match_spelling(gemma, claude) == claude  # the other direction too
+    assert not fidelity("mistake", "bn", gemma, claude, "end_turn")["changed"]
+    assert match_spelling("所以答案是减少。", "所以答案是增加。") == "所以答案是减少。"  # no-op without such characters
+    mixed = "নিয\u09bcে প্রক্রি\u09dfা"  # Gemma uses both spellings in one trace
+    claude = "নিয\u09bcে প্রক্রি\u09af\u09bcা নয়"  # NFC throughout, plus an added word
+    assert match_spelling(claude, mixed) == mixed + " নয়"

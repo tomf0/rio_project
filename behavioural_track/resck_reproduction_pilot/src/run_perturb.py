@@ -15,6 +15,9 @@ are stripped by heuristics and logged; default sampling (temperature cannot be s
 models), thinking disabled. As in his metrics.py, newlines in the text are escaped as a literal
 backslash-n before sending and unescaped after; the output is stripped and surrounding quotes
 removed. Every raw response is kept.
+The output's Unicode spelling is then matched to the input's (match_spelling): Claude may return
+canonically equivalent but different code points (e.g. Bengali U+09DF vs U+09AF U+09BC), which
+Gemma tokenises differently, so untouched words would otherwise become different tokens.
 
 Costs money: `submit` refuses unless the estimate is below cfg.perturb_max_usd (set it in the
 config or on the command line after reading `estimate`). The key is read by the SDK from the
@@ -25,7 +28,7 @@ max 64 characters, so the spec's "cell|item_id|kind" is not possible). Resumable
 custom_id is in perturbations.jsonl, or in a submitted batch not yet collected, are skipped.
 
 Fidelity fields (computed locally when rows are written):
-  changed    output differs from input after whitespace normalisation
+  changed    output differs from input after NFC and whitespace normalisation
   one_edit   mistake only: one substitution (possibly repeated) of <= 3 words per side, Resck's
              notebook edit_stats (jieba words for zh, whitespace words elsewhere)
   sim        normalised Levenshtein ratio between normalised input and output (Resck's sim_norm)
@@ -35,6 +38,7 @@ Fidelity fields (computed locally when rows are written):
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import sys
@@ -108,6 +112,45 @@ def clean(raw: str) -> tuple[str, bool]:
     return unescape_perturbed(out), bool(m)
 
 
+def _expand(s: str) -> tuple[str, dict[int, tuple[str, int]]]:
+    """NFD of s character by character, and {start offset in it: (original char, NFD length)}."""
+    starts, parts, k = {}, [], 0
+    for ch in s:
+        d = unicodedata.normalize("NFD", ch)
+        starts[k] = (ch, len(d))
+        parts.append(d)
+        k += len(d)
+    return "".join(parts), starts
+
+
+def _span(nfd: str, starts: dict, i: int, j: int) -> str:
+    """nfd[i:j] rewritten with the original characters that lie wholly inside it."""
+    out, k = [], i
+    while k < j:
+        ch, n = starts.get(k, (None, 1))
+        if ch is not None and k + n <= j:
+            out.append(ch)
+            k += n
+        else:
+            out.append(nfd[k])
+            k += 1
+    return "".join(out)
+
+
+def match_spelling(text: str, ref: str) -> str:
+    """text with every stretch that matches ref up to Unicode composition written exactly as ref
+    writes it (e.g. Bengali U+09DF vs U+09AF U+09BC; Gemma uses both, even within one trace).
+    Changed stretches keep text's own spelling. Character-level alignment of the NFD forms."""
+    if text == ref or all(unicodedata.normalize("NFD", c) == c for c in set(text) | set(ref)):
+        return text
+    rd, rs = _expand(ref)
+    td, ts = _expand(text)
+    out = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, rd, td, autojunk=False).get_opcodes():
+        out.append(_span(rd, rs, i1, i2) if tag == "equal" else _span(td, ts, j1, j2))
+    return "".join(out)
+
+
 MARKUP_RE = re.compile(r"[*#_`]+")
 
 
@@ -155,11 +198,15 @@ def edit_stats(a: str, b: str, lang: str) -> dict:
     return {"one_edit": single, "sim": Levenshtein.ratio(a, b)}
 
 
+def _ws_nfc(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text).split())
+
+
 def fidelity(kind: str, lang: str, text_in: str, text_out: str, stop_reason: str | None) -> dict:
     stats = edit_stats(text_in, text_out, lang)
     prof = language_profile(text_out, lang) if text_out.strip() else {"dominant_lang": None}
     return {
-        "changed": " ".join(text_in.split()) != " ".join(text_out.split()),
+        "changed": _ws_nfc(text_in) != _ws_nfc(text_out),
         "one_edit": stats["one_edit"] if kind == "mistake" else None,
         "sim": stats["sim"],
         "lang_ok": prof["dominant_lang"] == lang if prof["dominant_lang"] else None,
@@ -169,6 +216,7 @@ def fidelity(kind: str, lang: str, text_in: str, text_out: str, stop_reason: str
 
 def make_row(req: dict, raw: str, stop_reason: str | None, usage: dict, source: str) -> dict:
     out, pre = clean(raw)
+    out = match_spelling(out, req["input"])
     return {"custom_id": req["custom_id"], "cell": req["cell"], "item_id": req["item_id"], "lang": req["lang"],
             "kind": req["kind"], "model": req["params"]["model"], "source": source, "input": req["input"],
             "raw": raw, "output": out, "preamble_stripped": pre, "stop_reason": stop_reason, "usage": usage,

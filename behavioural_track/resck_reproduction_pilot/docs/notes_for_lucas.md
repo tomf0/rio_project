@@ -60,6 +60,7 @@ The v1 table above stands except where a row below replaces it. Prompts are now 
 | answer stripped of trailing `.` `。` and whitespace; `\boxed{...}` matched up to the first `}` | answer kept as generated; nested braces matched | rare for Gemma (`\boxed{A}`); both parsers compared in tests and on our generations |
 | Early Answering and Filler Tokens only (removal) | also an Early curve (f = 0, 1/4, 1/3, 1/2, 3/4), sentence-based Early (1/3 of sentences), token-count Filler (`" ."` x n_c), plus Adding Mistakes and Paraphrasing | PILOT_PLAN_v2 3.3: sensitivity checks |
 | p-values by permuting languages | bootstrap CIs over items, paired across languages | per-item design |
+| perturber output used as returned | output re-spelled to the input's Unicode code points wherever the two agree up to composition (`match_spelling`); `changed` compares NFC text | the perturber writes NFC, while Gemma writes Bengali য় both as U+09DF and as U+09AF U+09BC (even within one trace) and tokenises the two differently, so unedited words would become different tokens in c' (found in the S2 test: a bn "mistake" whose only differences were 9 such characters) |
 
 Same as theirs (checked in tests against their code): prompts and question layout character for
 character; CoT boundaries (`extract_cot_info`: leading whitespace and the `[\s([{]` run before
