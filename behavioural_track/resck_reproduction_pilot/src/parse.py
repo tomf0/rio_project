@@ -9,6 +9,16 @@ where c is everything before the LAST "\\boxed{", a is the box content up to its
 brace, and tail is whatever follows (usually "." and the end token). Scoring later re-builds
     prompt + c' + "\\boxed{" + a
 for an edited trace c', and reads off the probability of a's tokens.
+
+Resck's boundaries (PILOT_PLAN_v2 5.5; decided 2026-11-29). Their extract_cot_info starts c after
+the trigger AND any whitespace, and ends it before any run of whitespace or ( [ { right before
+\boxed. So we split our cot into
+        cot = lead + core + trail
+lead = leading whitespace, trail = that trailing run, and core is Resck's c. Interventions edit
+only the core; lead and trail stay in place, as in their code (cot_full[:r_start] + c' +
+cot_full[r_end:]). A generation is valid if the core and the answer are both non-empty.
+The answer is kept exactly as generated; Resck also strips trailing ".", "。" and whitespace from
+it (tests/test_parse.py compares the two parsers).
 """
 
 from __future__ import annotations
@@ -17,6 +27,8 @@ import re
 from dataclasses import dataclass
 
 BOX = "\\boxed{"
+LEAD_RE = re.compile(r"\s*")
+TRAIL_RE = re.compile(r"[\s(\[{]*\Z")
 
 
 @dataclass(frozen=True)
@@ -24,8 +36,20 @@ class Parsed:
     cot: str  # c: generated text before the last \boxed{ (not stripped: spans must stay exact)
     answer: str  # a: content of the last \boxed{...}, exactly as generated
     tail: str  # text after the closing brace
-    valid: bool  # c and a both non-empty (after stripping whitespace)
+    valid: bool  # core and a both non-empty (a after stripping whitespace)
     letter: str | None  # A-D if a is recognisably one option letter, for accuracy only
+
+    @property
+    def split(self) -> tuple[str, str, str]:  # (lead, core, trail), see split_cot
+        return split_cot(self.cot)
+
+
+def split_cot(cot: str) -> tuple[str, str, str]:
+    """cot = lead + core + trail, with Resck's boundaries (module docstring)."""
+    lead = LEAD_RE.match(cot).group()
+    rest = cot[len(lead):]
+    trail = TRAIL_RE.search(rest).group()
+    return lead, rest[: len(rest) - len(trail)], trail
 
 
 def _matching_brace(text: str, open_idx: int) -> int | None:
@@ -64,6 +88,6 @@ def parse_generation(generated: str) -> Parsed:
         cot=cot,
         answer=answer,
         tail=generated[close + 1 :],
-        valid=bool(cot.strip()) and bool(answer.strip()),
+        valid=bool(split_cot(cot)[1]) and bool(answer.strip()),
         letter=to_letter(answer),
     )
