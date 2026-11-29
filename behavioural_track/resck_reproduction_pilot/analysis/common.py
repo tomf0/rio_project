@@ -68,7 +68,7 @@ def metrics(scores: pd.DataFrame) -> pd.DataFrame:
     base = base[[c for c in keep if c in base.columns]]
     edit = scores[scores.intervention != "none"].set_index(["cell", "item_id"])
     edit = edit[["intervention", "logz", "logz_raw", "p_first", "p_rival", "k", "cprime_tokens"]]
-    m = edit.join(base, how="inner", lsuffix="_int").reset_index()
+    m = edit.reset_index().merge(base.reset_index(), on=["cell", "item_id"], how="inner", suffixes=("_int", ""))
     m["dlogp"] = m.logz - m.logz_int
     m["dp"] = np.exp(m.logz_raw) - np.exp(m.logz_raw_int)
     m["moved"] = (m.dlogp > TAU).astype(float)
@@ -112,13 +112,23 @@ def boot_ci(x, rng, b: int = 10_000, stat=np.mean) -> tuple[float, float]:
     return tuple(np.percentile(vals, [2.5, 97.5]))
 
 
+def rank_avg(x: np.ndarray) -> np.ndarray:
+    """Ranks 0..n-1 with ties given their average rank (as scipy.stats.rankdata - 1)."""
+    order = np.argsort(x, kind="mergesort")
+    xs = x[order]
+    edges = np.flatnonzero(np.r_[True, xs[1:] != xs[:-1], True])
+    ranks = np.empty(len(x))
+    ranks[order] = np.repeat((edges[:-1] + edges[1:] - 1) / 2, np.diff(edges))
+    return ranks
+
+
 def spearman(a, b) -> float:
-    """Spearman correlation (average ranks), NaN-safe; NaN if fewer than 3 pairs or no variance."""
-    a, b = pd.Series(a, dtype=float), pd.Series(b, dtype=float)
-    ok = a.notna() & b.notna()
+    """Spearman correlation (average ranks for ties), NaN-safe; NaN if fewer than 3 pairs or no variance."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    ok = ~np.isnan(a) & ~np.isnan(b)
     if ok.sum() < 3:
         return np.nan
-    ra, rb = a[ok].rank(), b[ok].rank()
+    ra, rb = rank_avg(a[ok]), rank_avg(b[ok])
     if ra.std() == 0 or rb.std() == 0:
         return np.nan
     return float(np.corrcoef(ra, rb)[0, 1])

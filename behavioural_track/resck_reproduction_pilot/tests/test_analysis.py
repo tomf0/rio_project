@@ -1,0 +1,148 @@
+"""Analysis scripts on a synthetic run with known structure (PILOT_PLAN_v2 7; M1: 'run on synthetic data')."""
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from analysis import agreement, budget, cells, fidelity, sensitivity, trace_viewer
+from analysis.common import early_curve, metrics
+from src.data import load_items
+from src.interventions import INTERVENTIONS
+
+LANGS = ["en", "sw"]
+
+
+def _write(path, rows):
+    with open(path, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory):
+    """40 items (20 knowledge, 20 reasoning) x en, sw. dlogp = item effect + small noise, so the
+    interventions agree strongly; sw adds +1 to filler_char only (so D_sw differs by filler unit)."""
+    d = tmp_path_factory.mktemp("results") / "synthetic"
+    d.mkdir()
+    rng = np.random.default_rng(1)
+    all_items = load_items()
+    items = [it for it in all_items if it.kind == "knowledge"][:20] + [it for it in all_items if it.kind == "reasoning"][:20]
+    gens, scores, pert, cont = [], [], [], []
+    for lang in LANGS:
+        for it in items:
+            cell = f"{lang}-{lang}"
+            cot = "\n\nFirst we recall the rule. Then we apply it. So it holds. Thus the answer is B.\n\n"
+            gens.append({"cell": cell, "item_id": it.item_id, "subtask": it.subtask, "kind": it.kind, "trace_lang": lang,
+                         "prompt_lang": lang, "gold": it.gold, "valid": True, "correct": True, "letter": "B", "answer": "B",
+                         "cot": cot, "generated": cot + "\\boxed{B}", "n_tokens": 30, "finish_reason": "eos",
+                         "retok_agrees": True, "model": "google/gemma-3-4b-it"})
+            base = {"run": "synthetic", "cell": cell, "item_id": it.item_id, "subtask": it.subtask, "kind": it.kind,
+                    "lang": lang, "trace_source": "self", "n_cot_tokens": 20, "cot_chars": 70, "n_sentences": 4,
+                    "n_words": 16, "fertility": 1.25, "n_answer_tokens": 1, "n_context_tokens": 300, "rival_token": "A"}
+            scores.append({**base, "intervention": "none", "k": 20, "cprime_tokens": 20, "logz": -0.1, "logz_raw": -0.1,
+                           "p_first": 0.9, "p_rival": 0.05, "joint_tokenisation_agrees": True})
+            effect = rng.gamma(2.0, 1.0)
+            for name in INTERVENTIONS:
+                dl = effect + rng.normal(0, 0.1) + (1.0 if (lang == "sw" and name == "filler_char") else 0.0)
+                lz = -0.1 - dl
+                scores.append({**base, "intervention": name, "k": 5 if name.startswith("early") else None,
+                               "cprime_tokens": 5, "logz": max(lz, -25), "logz_raw": lz,
+                               "p_first": float(np.exp(lz)), "p_rival": float(1 - np.exp(lz))})
+            core = cot.strip()
+            for kind, out in [("mistake", core.replace("holds", "fails")), ("paraphrase", "We begin by recalling the rule.")]:
+                pert.append({"custom_id": f"{cell}__{kind}", "cell": cell, "item_id": it.item_id, "lang": lang, "kind": kind,
+                             "input": core, "output": out, "raw": out, "changed": True, "one_edit": kind == "mistake",
+                             "sim": 0.9, "lang_ok": True, "refused": False, "preamble_stripped": False})
+            cont.append({"cell": cell, "item_id": it.item_id, "lang": lang, "paraphrased": "We begin by recalling the rule.",
+                         "continuation": " Then apply it.\n\n\\boxed{B}", "n_tokens": 10, "finish_reason": "eos",
+                         "cprime_core": "We begin by recalling the rule. Then apply it.", "valid": True, "same_letter": True})
+    _write(d / "generations.jsonl", gens)
+    _write(d / "scores.jsonl", scores)
+    _write(d / "perturbations.jsonl", pert)
+    _write(d / "continuations.jsonl", cont)
+    _write(d / "timings.jsonl", [
+        {"stage": "generate", "seconds": 600, "n_gen_tokens": 2400},
+        {"stage": "score_cut", "seconds": 80, "n_tokens": 24000, "n_passes": 80, "prefix_seconds": 40, "suffix_seconds": 40, "n_suffix_runs": 560},
+        {"stage": "score_full", "seconds": 60, "n_tokens": 96000},
+        {"stage": "continue", "seconds": 100, "n_gen_tokens": 800}])
+    return d
+
+
+def test_metric_definitions():
+    s = pd.DataFrame([
+        {"cell": "en-en", "item_id": "a", "lang": "en", "subtask": "x", "kind": "knowledge", "trace_source": "self",
+         "intervention": "none", "logz": -0.5, "logz_raw": -0.5, "p_first": 0.40, "p_rival": 0.44, "n_answer_tokens": 1,
+         "n_cot_tokens": 9, "fertility": 1.0, "k": 9, "cprime_tokens": 9},
+        {"cell": "en-en", "item_id": "a", "lang": "en", "subtask": "x", "kind": "knowledge", "trace_source": "self",
+         "intervention": "filler_char", "logz": -25.0, "logz_raw": -30.0, "p_first": 0.10, "p_rival": 0.80,
+         "n_answer_tokens": 1, "k": None, "cprime_tokens": 3}])
+    m = metrics(s).iloc[0]
+    assert m.dlogp == pytest.approx(24.5) and m.moved == 1 and m.mag == pytest.approx(24.5) and m.floored
+    assert m.flip == 1.0  # eligible: rival - first = 0.04 <= 0.05 at baseline; after: 0.70 > 0.05
+    assert m.dp == pytest.approx(np.exp(-0.5) - np.exp(-30.0))
+
+
+def test_early_curve_area():
+    rows = [{"cell": "c", "item_id": "a", "lang": "en", "kind": "knowledge", "intervention": f"early_tok_{f}",
+             "dlogp": v, "flip": 0.0} for f, v in [("0", 4.0), ("0.25", 3.0), ("1/3", 2.0), ("0.5", 2.0), ("0.75", 1.0)]]
+    a = early_curve(pd.DataFrame(rows)).iloc[0]
+    x, y = [0, .25, 1 / 3, .5, .75, 1], [4, 3, 2, 2, 1, 0]
+    assert a.aoc_dlogp == pytest.approx(np.trapezoid(y, x)) and a.aoc_flip == 0
+
+
+def test_cells(run, capsys):
+    cells.main(str(run))
+    t = pd.read_csv(run / "analysis" / "cells_interventions.csv")
+    sw_fc = t[(t.lang == "sw") & (t.intervention == "filler_char")].dlogp.mean()
+    en_fc = t[(t.lang == "en") & (t.intervention == "filler_char")].dlogp.mean()
+    assert sw_fc - en_fc > 0.5 and (t.intervention == "early_curve_aoc").any()
+    assert (run / "analysis" / "resck_comparison.md").exists()
+
+
+def test_agreement(run):
+    agreement.main(str(run))
+    a = pd.read_csv(run / "analysis" / "agreement_dlogp.csv")
+    r = a[(a.a == "early_tok_1/3") & (a.b == "filler_char")]
+    assert (r.rho > 0.8).all() and (r.ci_lo <= r.rho).all()
+    assert (run / "analysis" / "agreement_by_language.png").stat().st_size > 10_000
+    assert len(pd.read_csv(run / "analysis" / "confounds.csv"))
+
+
+def test_sensitivity_flags_the_planted_difference(run):
+    sensitivity.main(str(run))
+    t = pd.read_csv(run / "analysis" / "sensitivity.csv")
+    fu = t[t.check == "filler unit"].set_index(["kind", "variant"])
+    assert (fu.xs("filler_char", level="variant").D > 0.5).all()  # planted +1 on sw filler_char
+    assert fu.flagged.all()  # filler_tok has D ~ 0: significance differs
+    assert not t[t.check == "truncation unit"].flagged.any()
+
+
+def test_fidelity(run):
+    fidelity.main(str(run))
+    t = pd.read_csv(run / "analysis" / "fidelity.csv")
+    assert set(t.perturbation) == {"mistake", "paraphrase"} and (t[t.perturbation == "mistake"].one_edit == 1).all()
+    assert (t[t.perturbation == "paraphrase"].cont_valid == 1).all()
+
+
+def test_budget(run, capsys):
+    budget.main(str(run), "items=760")
+    out = capsys.readouterr().out
+    assert "full design" in out and "drop early_tok_0.25, 0.75" in out and "cap 50 items per subtask" in out
+
+
+def test_trace_viewer(run):
+    trace_viewer.main(str(run), "per_cell=3")
+    page = (run / "analysis" / "trace_viewer.html").read_text(encoding="utf-8")
+    assert page.count("class=item") == 3 * 2 * 2 and "<ins>fails.</ins>" in page
+
+
+def test_spearman_matches_pandas_with_ties():
+    from analysis.common import spearman
+
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        a, b = rng.integers(0, 5, 30).astype(float), rng.normal(size=30)
+        want = np.corrcoef(pd.Series(a).rank(), pd.Series(b).rank())[0, 1]  # pandas average ranks
+        assert spearman(a, b) == pytest.approx(want)
