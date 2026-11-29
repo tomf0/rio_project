@@ -2,7 +2,8 @@
 
     python -m src.run_generate config/<run>.yaml [key=value ...]
 
-Resumable: rows already in the file are skipped. Each row keeps the full prompt and the full
+Resumable: rows already in the file are skipped. Each call appends its wall time to
+timings.jsonl (for analysis/budget.py). Each row keeps the full prompt and the full
 generated text, plus the parse (CoT, answer, validity, letter, correctness), so every later
 number can be traced back to text.
 """
@@ -40,6 +41,7 @@ def main(cfg: RunConfig) -> None:
     tok = backend.tokenizer
     # vLLM schedules its own batches, so hand it everything at once; hf goes in small batches.
     step = len(todo) if cfg.backend == "vllm" else cfg.batch_size
+    t_all, n_gen_tokens = time.time(), 0
     with open(out_path, "a", encoding="utf-8") as out:
         for start in range(0, len(todo), step):
             batch = todo[start : start + step]
@@ -55,12 +57,17 @@ def main(cfg: RunConfig) -> None:
                     "prompt": prompt, "trigger": trigger,
                     "n_prompt_tokens": len(tok(prompt, add_special_tokens=False)["input_ids"]),
                     "generated": g.text, "n_tokens": g.n_tokens, "finish_reason": g.finish_reason,
+                    # does re-tokenising the text give the model's own tokens? (scoring re-tokenises)
+                    "retok_agrees": tok(g.text, add_special_tokens=False)["input_ids"] == list(g.token_ids),
                     "cot": p.cot, "answer": p.answer, "tail": p.tail, "valid": p.valid,
                     "letter": p.letter, "correct": p.letter == it.gold if p.letter else False,
                 }
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
             out.flush()
+            n_gen_tokens += sum(g.n_tokens for g in gens)
             print(f"[gen] {start + len(batch)}/{len(todo)}  {time.time() - t0:.0f}s for {len(batch)}", flush=True)
+    cfg.log_timing("generate", time.time() - t_all, n_rows=len(todo), n_gen_tokens=n_gen_tokens,
+                   cells=sorted({c.name for c, _ in todo}))
 
 
 if __name__ == "__main__":

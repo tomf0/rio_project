@@ -27,11 +27,21 @@ class RunConfig:
     cells: list[str]  # e.g. ["en-en", "sw-sw"]
     interventions: list[str]  # keys of interventions.INTERVENTIONS
     max_new_tokens: int = 2048
-    n_per_subtask: int | None = None  # None = all items in data/items.jsonl (50 per subtask)
+    n_per_subtask: int | None = None  # None = all items in data/items.jsonl (all Redux-ok items)
     subtasks: list[str] | None = None  # None = all eight
     tensor_parallel: int = 1
     batch_size: int = 4  # hf generation only
     max_model_len: int = 4096
+    score_batch_tokens: int = 8192  # padded tokens per scoring batch (FULL interventions); halves on OOM
+    # S2 perturber (PILOT_PLAN_v2 5.1). Prices are USD per million tokens at the LIST price;
+    # check them before a full run. The Batches API charges batch_discount x list.
+    perturb_model: str = "claude-haiku-5-5"
+    perturb_price_in: float = 0.10
+    perturb_price_out: float = 0.50
+    perturb_batch_discount: float = 0.5
+    perturb_max_tokens: int = 8192
+    perturb_max_usd: float | None = None  # a batch is only submitted if its estimate is below this
+    paraphrase_frac: float = 0.75  # share of the core's tokens sent to the paraphraser (Resck)
 
     @classmethod
     def from_yaml(cls, path: str | Path, overrides: list[str] = ()) -> "RunConfig":
@@ -42,15 +52,43 @@ class RunConfig:
             if key not in cls.__dataclass_fields__:
                 raise KeyError(f"unknown config key {key!r}")
             raw[key] = yaml.safe_load(value)
+        from .interventions import canonical
+
+        raw["interventions"] = [canonical(n) for n in raw.get("interventions", [])]
         return cls(**raw)
 
     @property
-    def generations_path(self) -> Path:
-        return PILOT_DIR / "results" / self.name / "generations.jsonl"
+    def run_dir(self) -> Path:
+        return PILOT_DIR / "results" / self.name
 
     @property
-    def scores_path(self) -> Path:
-        return PILOT_DIR / "results" / self.name / "scores.jsonl"
+    def generations_path(self) -> Path:  # S1
+        return self.run_dir / "generations.jsonl"
+
+    @property
+    def perturbations_path(self) -> Path:  # S2
+        return self.run_dir / "perturbations.jsonl"
+
+    @property
+    def continuations_path(self) -> Path:  # S3
+        return self.run_dir / "continuations.jsonl"
+
+    @property
+    def scores_path(self) -> Path:  # S4
+        return self.run_dir / "scores.jsonl"
+
+    @property
+    def timings_path(self) -> Path:  # one row per stage call, for analysis/budget.py
+        return self.run_dir / "timings.jsonl"
+
+    def log_timing(self, stage: str, seconds: float, **counts) -> None:
+        import json
+        import time
+
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        with open(self.timings_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"stage": stage, "seconds": round(seconds, 2), "when": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                "model": self.model, "dtype": self.dtype, "backend": self.backend, **counts}) + "\n")
 
     def gen_config(self) -> GenConfig:
         return GenConfig(model=self.model, backend=self.backend, dtype=self.dtype,

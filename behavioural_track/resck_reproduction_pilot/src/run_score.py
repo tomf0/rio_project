@@ -1,15 +1,17 @@
-"""Stage 2: teacher-forced scores for every valid generation, original and intervened.
+"""Stage S4: teacher-forced scores for every valid generation, original and intervened.
 
     python -m src.run_score config/<run>.yaml [key=value ...]
 
-For each valid generation and each intervention in ["none"] + cfg.interventions, it builds
-    prompt + c' + "\\boxed{"        (c' = c for "none")
-and scores the ORIGINAL answer a after it. One row per (cell, item, trace_source, intervention)
-in scores.jsonl. The analysis computes Delta log p = logz[none] - logz[intervention].
+For each valid generation and each intervention in ["none"] + cfg.interventions, it scores the
+ORIGINAL answer after   prompt + lead + c' + trail + "\\boxed{"   (interventions.py). One row per
+(cell, item, trace_source, intervention) in scores.jsonl; the analysis takes differences.
 
-trace_source is "self" (the cell's own generation). Transplants and translated traces will be
-further sources: same scoring, a different trace attached to the prompt (PILOT_PLAN 4.3).
-Resumable like stage 1.
+  none + CUT interventions   one branched pass per generation (Scorer.branch)
+  FULL interventions         length-sorted, padded batches (Scorer.batch); mistake needs
+                             perturbations.jsonl (S2), paraphrase needs continuations.jsonl (S3)
+
+It scores what it can and skips what it cannot yet (missing S2/S3 rows), so it can run before
+and after the perturber in one Kaggle session. Resumable: rows already in the file are skipped.
 """
 
 from __future__ import annotations
@@ -17,43 +19,144 @@ from __future__ import annotations
 import json
 import sys
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
 from .config import RunConfig
-from .interventions import INTERVENTIONS
-from .parse import BOX
-from .score import Scorer, load_scoring_model
+from .interventions import CUT, FULL, TraceTokens, cut_point, full_body, tokenize_trace, trace_stats
+from .parse import BOX, split_cot
+
+
+def read_jsonl(path) -> list[dict]:
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+@dataclass
+class Pieces:
+    """Token pieces of one valid generation (interventions.py docstring)."""
+    x_ids: list[int]
+    tt: TraceTokens
+    tail_ids: list[int]
+    ans_ids: list[int]
+
+    @property
+    def prefix(self) -> list[int]:  # x + lead + core: what the cut interventions truncate
+        return self.x_ids + self.tt.body_ids
+
+
+def build_pieces(g: dict, tok) -> Pieces:
+    ids = lambda s: tok(s, add_special_tokens=False)["input_ids"]  # noqa: E731
+    lead, core, trail = split_cot(g["cot"])
+    return Pieces(ids(g["prompt"]), tokenize_trace(tok, lead, core, trail), ids(trail + BOX), ids(g["answer"]))
+
+
+def external_texts(cfg: RunConfig) -> dict[tuple[str, str], dict]:
+    """(cell, item_id) -> {"mistake": core text, "paraphrase": core text} from S2 and S3."""
+    out: dict[tuple[str, str], dict] = {}
+    for r in read_jsonl(cfg.perturbations_path):
+        if r["kind"] == "mistake" and r.get("output"):
+            out.setdefault((r["cell"], r["item_id"]), {})["mistake"] = r["output"]
+    for r in read_jsonl(cfg.continuations_path):
+        if r.get("valid"):
+            out.setdefault((r["cell"], r["item_id"]), {})["paraphrase"] = r["cprime_core"]
+    return out
+
+
+def base_row(cfg, g, name, p: Pieces, stats) -> dict:
+    return {"run": cfg.name, "cell": g["cell"], "item_id": g["item_id"], "subtask": g["subtask"], "kind": g["kind"],
+            "lang": g["trace_lang"], "trace_source": "self", "intervention": name, **stats}
 
 
 def main(cfg: RunConfig) -> None:
-    with open(cfg.generations_path, encoding="utf-8") as f:
-        gens = [r for r in map(json.loads, f) if r["valid"]]
-    done = set()
-    if cfg.scores_path.exists():
-        with open(cfg.scores_path, encoding="utf-8") as f:
-            done = {(r["cell"], r["item_id"], r["trace_source"], r["intervention"]) for r in map(json.loads, f)}
+    gens = [g for g in read_jsonl(cfg.generations_path) if g["valid"]]
+    done = {(r["cell"], r["item_id"], r["trace_source"], r["intervention"]) for r in read_jsonl(cfg.scores_path)}
     names = ["none"] + list(cfg.interventions)
-    todo = [(g, n) for g in gens for n in names if (g["cell"], g["item_id"], "self", n) not in done]
-    print(f"[score] {cfg.name}: {len(gens)} valid generations, {len(done)} scores done, {len(todo)} to go", flush=True)
-    if not todo:
+    ext = external_texts(cfg)
+
+    def todo(g, group):
+        return [n for n in names if n in group and (g["cell"], g["item_id"], "self", n) not in done
+                and (n not in ("mistake", "paraphrase") or n in ext.get((g["cell"], g["item_id"]), {}))]
+
+    cut_jobs = [(g, todo(g, ["none"] + CUT)) for g in gens]
+    cut_jobs = [(g, ns) for g, ns in cut_jobs if ns]
+    full_jobs = [(g, n) for g in gens for n in todo(g, FULL)]
+    waiting = sum(1 for g in gens for n in ("mistake", "paraphrase") if n in names
+                  and n not in ext.get((g["cell"], g["item_id"]), {}) and (g["cell"], g["item_id"], "self", n) not in done)
+    print(f"[score] {cfg.name}: {len(gens)} valid generations, {len(done)} rows done; to do: "
+          f"{sum(len(ns) for _, ns in cut_jobs)} cut rows ({len(cut_jobs)} branched passes), "
+          f"{len(full_jobs)} full rows; {waiting} mistake/paraphrase rows wait for S2/S3 inputs", flush=True)
+    if not cut_jobs and not full_jobs:
         return
+
+    from .score import Scorer, load_scoring_model
+
     model, tok = load_scoring_model(cfg.model, cfg.dtype)
     scorer = Scorer(model, tok)
-    t0 = time.time()
+    pieces = {}
+
+    def get(g):
+        key = (g["cell"], g["item_id"])
+        if key not in pieces:
+            p = build_pieces(g, tok)
+            pieces[key] = (p, trace_stats(p.tt, g["trace_lang"]))
+        return pieces[key]
+
     with open(cfg.scores_path, "a", encoding="utf-8") as out:
-        for k, (g, name) in enumerate(todo, 1):
-            cot = g["cot"] if name == "none" else INTERVENTIONS[name](g["cot"], tok)
-            s = scorer.score(g["prompt"] + cot + BOX, g["answer"])
-            row = {
-                "run": cfg.name, "cell": g["cell"], "item_id": g["item_id"], "subtask": g["subtask"],
-                "kind": g["kind"], "trace_source": "self", "intervention": name,
-                "cot_chars": len(cot), "n_cot_tokens": len(tok(cot, add_special_tokens=False)["input_ids"]),
-                **asdict(s),
-            }
-            out.write(json.dumps(row, ensure_ascii=False) + "\n")
-            if k % 25 == 0 or k == len(todo):
+        # --- none + CUT: one branched pass per generation ------------------------------------
+        t0, n_tok = time.time(), 0
+        for i, (g, ns) in enumerate(cut_jobs, 1):
+            p, stats = get(g)
+            ks = {n: (p.tt.n_core if n == "none" else cut_point(n, p.tt)) for n in ns}
+            lengths = [len(p.x_ids) + p.tt.n_lead + ks[n] for n in ns]
+            for n, s in zip(ns, scorer.branch(p.prefix, lengths, p.tail_ids, p.ans_ids)):
+                row = {**base_row(cfg, g, n, p, stats), "k": ks[n], "cprime_tokens": ks[n], **asdict(s)}
+                if n == "none":  # would tokenising the whole string have given the same ids?
+                    joint = tok(g["prompt"] + g["cot"] + BOX + g["answer"], add_special_tokens=False)["input_ids"]
+                    row["joint_tokenisation_agrees"] = joint == p.prefix + p.tail_ids + p.ans_ids
+                out.write(json.dumps(row, ensure_ascii=False) + "\n")
+            n_tok += len(p.prefix) + len(ns) * (len(p.tail_ids) + len(p.ans_ids))
+            if i % 10 == 0 or i == len(cut_jobs):
                 out.flush()
-                print(f"[score] {k}/{len(todo)}  {(time.time() - t0) / k:.2f}s each", flush=True)
+                print(f"[score] cut {i}/{len(cut_jobs)}  {(time.time() - t0) / i:.2f}s per generation", flush=True)
+        if cut_jobs:
+            cfg.log_timing("score_cut", time.time() - t0, n_passes=len(cut_jobs),
+                           n_rows=sum(len(ns) for _, ns in cut_jobs), n_tokens=n_tok)
+
+        # --- FULL: padded batches, longest first so an OOM shows up early -------------------
+        jobs = []
+        for g, n in full_jobs:
+            p, stats = get(g)
+            body, cprime = full_body(n, p.tt, tok, ext.get((g["cell"], g["item_id"])))
+            ctx = p.x_ids + body + p.tail_ids
+            jobs.append((len(ctx) + len(p.ans_ids), len(p.ans_ids), g, n, p, stats, ctx, len(body) - p.tt.n_lead, len(cprime)))
+        jobs.sort(key=lambda j: (j[1], -j[0]))
+        t0, budget, i, n_tok = time.time(), cfg.score_batch_tokens, 0, 0
+        while i < len(jobs):
+            width, n_ans = jobs[i][0], jobs[i][1]
+            size = max(1, budget // width)
+            batch = [j for j in jobs[i : i + size] if j[1] == n_ans]
+            try:
+                scores = scorer.batch([j[6] for j in batch], [j[4].ans_ids for j in batch])
+            except Exception as e:  # CUDA OOM: halve the budget and retry this batch
+                if "out of memory" not in str(e).lower() or len(batch) == 1:
+                    raise
+                import torch
+
+                torch.cuda.empty_cache()
+                budget //= 2
+                print(f"[score] OOM at {len(batch)} x {width} tokens; budget now {budget}", flush=True)
+                continue
+            for (_, _, g, n, p, stats, ctx, cp_tok, cp_chars), s in zip(batch, scores):
+                row = {**base_row(cfg, g, n, p, stats), "k": None, "cprime_tokens": cp_tok, "cprime_chars": cp_chars, **asdict(s)}
+                out.write(json.dumps(row, ensure_ascii=False) + "\n")
+            n_tok += sum(j[0] for j in batch)
+            i += len(batch)
+            out.flush()
+            print(f"[score] full {i}/{len(jobs)}  batch {len(batch)} x {width}  {(time.time() - t0) / i:.2f}s per row", flush=True)
+        if jobs:
+            cfg.log_timing("score_full", time.time() - t0, n_rows=len(jobs), n_tokens=n_tok, batch_tokens=budget)
 
 
 if __name__ == "__main__":

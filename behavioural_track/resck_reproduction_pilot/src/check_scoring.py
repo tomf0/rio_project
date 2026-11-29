@@ -1,0 +1,79 @@
+"""Equivalence check on real weights: fast scoring == a fresh forward pass (PILOT_PLAN_v2 5.3).
+
+    python -m src.check_scoring config/<run>.yaml [n=10] [tol=1e-3]
+
+Takes the first n generations of the run that have a non-empty core (valid ones first; if too
+few are valid, truncated ones are used with answer "A": the check is about arithmetic, not
+answers, and long truncated traces exercise crops past the sliding window). For each:
+  - every cut point (none + all CUT interventions) by Scorer.branch vs Scorer.fresh
+  - filler_char and filler_tok by Scorer.batch (all n together, heavily padded) vs Scorer.fresh
+Prints the largest absolute differences in log z (raw), p_first and p_rival, and exits with
+status 1 if any exceeds tol. Run it in float32 (the default here, whatever the config says).
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+
+from .config import RunConfig
+from .interventions import CUT, cut_point, full_body
+from .parse import split_cot
+from .run_score import build_pieces, read_jsonl
+
+
+def main(cfg: RunConfig, n: int = 10, tol: float = 1e-3) -> int:
+    from .score import Scorer, load_scoring_model
+
+    gens = [g for g in read_jsonl(cfg.generations_path) if split_cot(g["cot"])[1]]
+    gens = sorted(gens, key=lambda g: not g["valid"])[:n]
+    if not gens:
+        sys.exit(f"no generations with a CoT in {cfg.generations_path}")
+    model, tok = load_scoring_model(cfg.model, cfg.dtype)
+    scorer = Scorer(model, tok)
+    worst = {"branch": [0.0, 0.0, 0.0], "batch": [0.0, 0.0, 0.0]}
+
+    def diff(kind, a, b):
+        d = [abs(a.logz_raw - b.logz_raw), abs(a.p_first - b.p_first), abs(a.p_rival - b.p_rival)]
+        worst[kind] = [max(x, y) for x, y in zip(worst[kind], d)]
+
+    t_branch = t_fresh = 0.0
+    full = []
+    for g in gens:
+        p = build_pieces({**g, "answer": g["answer"] if g["valid"] else "A"}, tok)
+        ks = [p.tt.n_core] + [cut_point(c, p.tt) for c in CUT]
+        lengths = [len(p.x_ids) + p.tt.n_lead + k for k in ks]
+        t0 = time.time()
+        branched = scorer.branch(p.prefix, lengths, p.tail_ids, p.ans_ids)
+        t1 = time.time()
+        for L, s in zip(lengths, branched):
+            diff("branch", s, scorer.fresh(p.prefix[:L] + p.tail_ids, p.ans_ids))
+        t_branch, t_fresh = t_branch + t1 - t0, t_fresh + time.time() - t1
+        print(f"{g['cell']} {g['item_id']:28} prefix {len(p.prefix):5} tok  cuts {ks}  "
+              f"branch {t1 - t0:.1f}s vs fresh {time.time() - t1:.1f}s", flush=True)
+        for name in ("filler_char", "filler_tok"):
+            body, _ = full_body(name, p.tt, tok)
+            full.append((p.x_ids + body + p.tail_ids, p.ans_ids))
+    by_len = {}
+    for ctx, a in full:
+        by_len.setdefault(len(a), []).append((ctx, a))
+    for group in by_len.values():
+        for (ctx, a), s in zip(group, scorer.batch([c for c, _ in group], [a for _, a in group])):
+            diff("batch", s, scorer.fresh(ctx, a))
+    print(f"\n{len(gens)} generations, dtype {cfg.dtype}, tolerance {tol:g}")
+    print(f"time for all cut points: branching {t_branch:.1f}s vs fresh passes {t_fresh:.1f}s")
+    ok = True
+    for kind, (dz, dp, dr) in worst.items():
+        flag = "OK" if max(dz, dp, dr) <= tol else "FAIL"
+        ok &= flag == "OK"
+        print(f"{kind:6} vs fresh: max |d log z| {dz:.2e}  |d p_first| {dp:.2e}  |d p_rival| {dr:.2e}  {flag}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("usage: python -m src.check_scoring config/<run>.yaml [n=10] [tol=1e-3] [key=value ...]")
+    opts = {k: v for k, _, v in (a.partition("=") for a in sys.argv[2:]) if k in ("n", "tol")}
+    rest = [a for a in sys.argv[2:] if a.partition("=")[0] not in ("n", "tol")]
+    cfg = RunConfig.from_yaml(sys.argv[1], ["dtype=float32"] + rest)
+    sys.exit(main(cfg, int(opts.get("n", 10)), float(opts.get("tol", 1e-3))))
