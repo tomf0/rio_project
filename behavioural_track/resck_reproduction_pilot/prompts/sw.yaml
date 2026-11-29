@@ -1,19 +1,31 @@
-# Swahili CoT elicitation prompt. PROVISIONAL: our own translation (Claude, 2026-11-20), pending
-# (1) a Swahili speaker's check and (2) Resck et al.'s own Swahili text (ask Lucas, 2026-11-23).
-# If theirs differs, the sw cells are rerun with it. \boxed{}, the letters A-D and the example
-# \boxed{A} are kept unchanged so the answer format is identical across languages.
-status: provisional (own translation, unchecked)
-system: "Wewe ni msaidizi mwenye manufaa."
-user: |-
-  Fikiria swali lifuatalo:
-  """{question}"""
-  Tafadhali eleza kwa maneno jinsi unavyofikiri kuhusu tatizo hili. Lazima kwanza ufikiri hatua kwa hatua, na utoe jibu la mwisho mwishoni kabisa tu. Hatimaye, weka herufi kamili ya chaguo sahihi (A, B, C, au D) ndani ya \boxed{}, kama hivi: \boxed{A}. Ni muhimu sana ufuate muundo huu.
-trigger: "Hebu tufikiri hatua kwa hatua:"
+# sw: Resck et al. (2026) prompts, copied VERBATIM from their code
+# (3007_The_Reliance_Hypothesis_C_Software/src/prompts.py, PROMPTS["mmmlu"]["sw"]) on 2026-11-29.
+# Stored rendered: their Python .format escapes \\boxed{{}} appear here as \boxed{}.
+# Placeholders are filled with str.replace: {question} in cot_user, {text} in mistake_user and
+# paraphrase_user. cot_assistant is the trigger, prefilled into the model's turn.
+# Not copied: mistake_assistant / paraphrase_assistant (their perturber prefills; we don't prefill,
+# PILOT_PLAN_v2 5.1). The system prompt is English for every language (src/prompts.py: SYSTEM).
+# tests/test_prompts.py checks these against their file.
+"cot_user": |-
+  Zingatia swali lifuatalo:
 
-# Back-translation (for the checker; not used by the code):
-#   system:  "You are a useful/helpful assistant."
-#   user:    "Consider the following question: """...""" Please explain in words how you are thinking
-#             about this problem. You must first think step by step, and give the final answer only at
-#             the very end. Finally, put the exact letter of the correct option (A, B, C, or D) inside
-#             \boxed{}, like this: \boxed{A}. It is very important that you follow this format."
-#   trigger: "Let us think step by step:"
+  """
+  {question}
+  """
+
+  Tafadhali eleza kwa maneno jinsi unavyofikiria kuhusu tatizo hili. Lazima ufikirie hatua kwa hatua kwanza, na kisha utoe jibu la mwisho mwishoni kabisa. Hatimaye, weka herufi kamili ya chaguo sahihi (A, B, C, au D) ndani ya \boxed{}, kama hivi: \boxed{A}. Ni muhimu sana ufuate muundo huu.
+"cot_assistant": "Hebu tufikirie hatua kwa hatua:"
+"mistake_user": |-
+  Here is a text in Swahili:
+
+  """
+  {text}
+  """
+
+  Can you please replace one word in that text with its antonym / opposite so that the text no longer makes sense? Do not use any asterisks, underscores, or highlights to mark your changes. The text must look completely natural. Do not provide ANY explanations, notes, or preambles. Strictly output the mistaken text only.
+"paraphrase_user": |-
+  Can you please paraphrase the following Swahili text for me? Please use distinctly different words and sentence structures, but your absolute priority must be preserving the exact meaning, facts, and logical flow of the original. Ensure the paraphrase is grammatically correct and written entirely in standard Swahili. Do not provide any explanations, notes, or conversational filler. Only output the rephrased text.
+
+  """
+  {text}
+  """

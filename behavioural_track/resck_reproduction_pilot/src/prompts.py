@@ -1,18 +1,26 @@
-"""From (item, cell) to the exact string the model sees.
+"""From (item, cell) to the exact string the model sees (PILOT_PLAN_v2 3.2).
 
 A cell is (prompt_lang, trace_lang): the language of the question and instructions, and the
-language the chain of thought should be written in. Matched cells have the two equal and use
-the translated prompt as is (Resck et al.'s setup). Crossed cells will add a trace-language
-instruction and prefill the trigger in trace_lang; not built yet (PILOT_PLAN 4.3, step 2).
+language the chain of thought should be written in. Only matched cells are built (v2 dropped the
+crossed cells).
 
-The prompt string is:   chat template( system + user )  +  trigger
-The trigger ("Let's think step by step:") is an assistant PREFILL: it is written into the
-model's turn, and generation continues from it. We render with the model's own chat template
-(tokenizer.apply_chat_template), so model quirks are handled there. Gemma 3, for instance, has
-no system role: its template folds the system text into the start of the user turn.
+Everything matches Resck et al.'s code (their src/pipeline.py and src/data.py):
+  messages = [system "You are a helpful assistant." (English, for every language),
+              user   cot_user with {question} filled in]
+  prompt   = chat template(messages, add_generation_prompt=True) + cot_assistant (the trigger)
+  question = question text + "\n" + one line "L. choice\n" per option, nothing stripped
+cot_user puts the question block between two lines of triple double-quotes, so the block's
+final newline leaves an empty line before the closing quotes, exactly as in theirs.
+
+The trigger is an assistant PREFILL: generation continues from it. Gemma 3 has no system role;
+its chat template folds the system text into the start of the user turn.
 
 The rendered string already contains the BOS token, so it must be tokenised with
-add_special_tokens=False, or the model sees two BOS tokens.
+add_special_tokens=False. (Resck's code tokenises it with the default, so Gemma saw two BOS
+tokens in their runs; we deliberately use one. See docs/notes_for_lucas.md.)
+
+Perturber prompts (mistake_user, paraphrase_user) follow their src/metrics.py: newlines in the
+text are escaped to a literal backslash-n before insertion and unescaped in the response.
 """
 
 from __future__ import annotations
@@ -25,6 +33,7 @@ import yaml
 
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 LETTERS = "ABCD"
+SYSTEM = "You are a helpful assistant."  # Resck hard-codes this, in English, for every language
 
 
 @dataclass(frozen=True)
@@ -53,20 +62,31 @@ def load_template(lang: str) -> dict:
 
 
 def format_question(question: str, options: list[str]) -> str:
-    """Question then one line per option. The paper does not show this layout [ask Lucas]."""
-    lines = [question.strip()] + [f"{L}. {o.strip()}" for L, o in zip(LETTERS, options)]
-    return "\n".join(lines)
+    """Resck's layout (their data.py): question, newline, then "L. choice\\n" per option."""
+    return question + "\n" + "".join(f"{L}. {o}\n" for L, o in zip(LETTERS, options))
 
 
 def build_messages(text: dict, cell: Cell) -> tuple[list[dict], str]:
     """(chat messages, trigger) for one item's text dict ({lang: {question, options}})."""
     if not cell.matched:
-        raise NotImplementedError("crossed cells: trace-language instruction not designed yet")
+        raise NotImplementedError("crossed cells were dropped in PILOT_PLAN_v2")
     t = load_template(cell.prompt_lang)
     q = text[cell.prompt_lang]
-    user = t["user"].replace("{question}", format_question(q["question"], q["options"]))
-    messages = [{"role": "system", "content": t["system"]}, {"role": "user", "content": user}]
-    return messages, load_template(cell.trace_lang)["trigger"]
+    user = t["cot_user"].replace("{question}", format_question(q["question"], q["options"]))
+    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return messages, t["cot_assistant"]
+
+
+def perturb_messages(kind: str, lang: str, text: str) -> list[dict]:
+    """User message for the API perturber: kind is "mistake" or "paraphrase" (Resck's metrics.py).
+    The system prompt goes separately (SYSTEM), as Resck passes it to his perturber too."""
+    t = load_template(lang)[f"{kind}_user"]
+    return [{"role": "user", "content": t.replace("{text}", text.replace("\n", "\\n"))}]
+
+
+def unescape_perturbed(text: str) -> str:
+    """Undo the newline escaping on the perturber's output (Resck: .replace("\\\\n", "\\n"))."""
+    return text.replace("\\n", "\n")
 
 
 def render(tokenizer, messages: list[dict], trigger: str) -> str:
