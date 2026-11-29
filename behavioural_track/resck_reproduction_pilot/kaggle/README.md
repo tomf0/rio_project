@@ -43,15 +43,27 @@ memory to `results/<run>/timings.jsonl`, which `analysis/budget.py` reads.
    `results/gemma3_4b_v2_smoke/` lands in this folder). Then `python -m analysis.budget
    results/gemma3_4b_v2_smoke` projects the full run.
 
-## Full run (`SMOKE = False`)
-1. Set `PERTURB_MAX_USD` to a little above the full-run estimate from `analysis/budget.py`.
-2. Save Version -> **Save & Run All (Commit)**: runs headless, up to 12 h.
-3. If the session ends early, everything written so far is in the version's output. Attach that
-   output as a dataset to a new session, set `PREVIOUS_OUTPUT` to its `results/gemma3_4b_v2`
-   folder and run again: every stage resumes from the rows already written, and a submitted but
-   uncollected batch is collected (its id is in `perturb_batches.jsonl`).
+## Full run (`SMOKE = False`, the notebook's default)
+1. Import the notebook (File -> Import Notebook -> `kaggle/run_pilot_v2.ipynb`), GPU T4 x2, Internet
+   On, both secrets ticked.
+2. Cell 1: `PERTURB_MAX_USD` (default $5; the estimate is printed in cell 8) and `VLLM_ARGS`
+   (default `vllm_eager=true`: vLLM's compiled kernels need more shared memory than a T4 has in
+   fp32; `python -m src.vllm_probe config/kaggle_gemma3_4b_v2.yaml` finds working settings).
+3. Save Version -> **Save & Run All (Commit)**: runs headless; you can close the browser.
+4. Time limits: the session's clock starts in cell 1 (`SESSION_H = 11.5`). S4 part 1 stops 4 h
+   before the end, collecting the batch waits at most until 2 h before, S3 starts only with 1.5 h
+   left, S4 part 2 stops 15 min before. Scoring runs languages round-robin, so a run that stops
+   early is balanced across languages. A failed stage does not stop the later ones; if the scoring
+   check (cell 7) fails, scoring is skipped but generation and the API stages still run.
+5. Next morning: open the version, read the log, download `results_gemma3_4b_v2.zip` (Output).
+   If anything is unfinished: attach that version's output as a dataset to a new session, set
+   `PREVIOUS_OUTPUT` to its `results/gemma3_4b_v2` folder and run again: every stage resumes from
+   the rows already written, and a submitted but uncollected batch is collected (its id is in
+   `perturb_batches.jsonl`).
 
 ## If something breaks
+- **vLLM crashes warming up with "out of resource: shared memory":** a T4 limit in fp32; run
+  `python -m src.vllm_probe {CONFIG} {ARGS}` in a cell and put the settings it prints in `VLLM_ARGS`.
 - **vLLM refuses fp32 or crashes loading the model:** cell 3 sets `BACKEND = "hf"` when vLLM is
   not installed; if it is installed but crashes, set `BACKEND = "hf"` by hand and rerun from cell
   6. HF generation is fine for the smoke run but likely too slow for the full run: tell Claude.
