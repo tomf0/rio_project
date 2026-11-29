@@ -42,6 +42,8 @@ class RunConfig:
     perturb_max_tokens: int = 8192
     perturb_max_usd: float | None = None  # a batch is only submitted if its estimate is below this
     paraphrase_frac: float = 0.75  # share of the core's tokens sent to the paraphraser (Resck)
+    vllm_eager: bool = False  # vLLM without torch.compile / CUDA graphs (see src/vllm_probe.py)
+    vllm_attention_backend: str | None = None  # e.g. TRITON_ATTN; None = vLLM's choice
     stop_at: float | None = None  # Unix time: long stages stop cleanly before it (Kaggle's 12 h limit); resumable
 
     @classmethod
@@ -105,7 +107,8 @@ class RunConfig:
     def gen_config(self) -> GenConfig:
         return GenConfig(model=self.model, backend=self.backend, dtype=self.dtype,
                          max_new_tokens=self.max_new_tokens, max_model_len=self.max_model_len,
-                         batch_size=self.batch_size, tensor_parallel=self.tensor_parallel)
+                         batch_size=self.batch_size, tensor_parallel=self.tensor_parallel,
+                         vllm_eager=self.vllm_eager, vllm_attention_backend=self.vllm_attention_backend)
 
     def select_items(self, items):
         """Items in the run: chosen subtasks, first n_per_subtask of each (file order is sorted by

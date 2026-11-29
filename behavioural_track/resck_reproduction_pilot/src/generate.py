@@ -25,6 +25,34 @@ class GenConfig:
     max_model_len: int = 4096  # vllm only: longest prompt (~700 tokens) + 2,048
     batch_size: int = 4  # hf only
     tensor_parallel: int = 1  # vllm only
+    vllm_eager: bool = False  # vllm only: no torch.compile / CUDA graphs
+    vllm_attention_backend: str | None = None  # vllm only: e.g. "TRITON_ATTN"; None = vLLM's choice
+
+
+def vllm_engine_kwargs(cfg: GenConfig) -> dict:
+    """LLM(...) keyword arguments. The attention backend is set through the VLLM_ATTENTION_BACKEND
+    environment variable (read by older vLLM) and attention_config (newer vLLM); see make_llm."""
+    kw = dict(model=cfg.model, dtype=cfg.dtype, max_model_len=cfg.max_model_len, gpu_memory_utilization=0.90,
+              tensor_parallel_size=cfg.tensor_parallel, limit_mm_per_prompt={"image": 0})  # text only
+    if cfg.vllm_eager:
+        kw["enforce_eager"] = True
+    return kw
+
+
+def make_llm(cfg: GenConfig):
+    import os
+
+    if cfg.vllm_attention_backend:
+        os.environ["VLLM_ATTENTION_BACKEND"] = cfg.vllm_attention_backend
+    from vllm import LLM
+
+    kw = vllm_engine_kwargs(cfg)
+    if cfg.vllm_attention_backend:
+        try:
+            return LLM(**kw, attention_config={"backend": cfg.vllm_attention_backend})
+        except TypeError as e:  # this vLLM has no attention_config: the environment variable applies
+            print(f"[vllm] attention_config not accepted ({e}); using VLLM_ATTENTION_BACKEND", flush=True)
+    return LLM(**kw)
 
 
 @dataclass(frozen=True)
@@ -78,15 +106,12 @@ class HFBackend:
 
 class VLLMBackend:
     def __init__(self, cfg: GenConfig):
-        from vllm import LLM
-
         self.cfg = cfg
-        self.llm = LLM(model=cfg.model, dtype=cfg.dtype, max_model_len=cfg.max_model_len,
-                       gpu_memory_utilization=0.90, tensor_parallel_size=cfg.tensor_parallel,
-                       limit_mm_per_prompt={"image": 0})  # text only: skip the vision tower's memory
+        self.llm = make_llm(cfg)
         self.tokenizer = self.llm.get_tokenizer()
         self.special_ids = set(self.tokenizer.all_special_ids)  # end tokens (e.g. <end_of_turn>) among them
-        print(f"[vllm] {cfg.model} in {cfg.dtype}, tp={cfg.tensor_parallel}", flush=True)
+        print(f"[vllm] {cfg.model} in {cfg.dtype}, tp={cfg.tensor_parallel}, eager={cfg.vllm_eager}, "
+              f"attention={cfg.vllm_attention_backend or 'default'}", flush=True)
 
     def generate(self, prompts: list[str]) -> list[Generation]:
         # Pass token ids, not strings, so vLLM cannot add a second <bos>.
