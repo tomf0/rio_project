@@ -27,15 +27,22 @@ class GenConfig:
     tensor_parallel: int = 1  # vllm only
     vllm_eager: bool = False  # vllm only: no torch.compile / CUDA graphs
     vllm_attention_backend: str | None = None  # vllm only: e.g. "TRITON_ATTN"; None = vLLM's choice
+    vllm_gpu_mem: float = 0.90  # vllm only: share of each GPU's memory vLLM may use
+    vllm_max_num_seqs: int | None = None  # vllm only: sequences decoded at once (None = vLLM's default)
+    vllm_max_batched_tokens: int | None = None  # vllm only: tokens per scheduler step (None = default)
 
 
 def vllm_engine_kwargs(cfg: GenConfig) -> dict:
     """LLM(...) keyword arguments. The attention backend is set through the VLLM_ATTENTION_BACKEND
     environment variable (read by older vLLM) and attention_config (newer vLLM); see make_llm."""
-    kw = dict(model=cfg.model, dtype=cfg.dtype, max_model_len=cfg.max_model_len, gpu_memory_utilization=0.90,
+    kw = dict(model=cfg.model, dtype=cfg.dtype, max_model_len=cfg.max_model_len, gpu_memory_utilization=cfg.vllm_gpu_mem,
               tensor_parallel_size=cfg.tensor_parallel, limit_mm_per_prompt={"image": 0})  # text only
     if cfg.vllm_eager:
         kw["enforce_eager"] = True
+    if cfg.vllm_max_num_seqs:
+        kw["max_num_seqs"] = cfg.vllm_max_num_seqs
+    if cfg.vllm_max_batched_tokens:
+        kw["max_num_batched_tokens"] = cfg.vllm_max_batched_tokens
     return kw
 
 

@@ -44,6 +44,9 @@ class RunConfig:
     paraphrase_frac: float = 0.75  # share of the core's tokens sent to the paraphraser (Resck)
     vllm_eager: bool = False  # vLLM without torch.compile / CUDA graphs (see src/vllm_probe.py)
     vllm_attention_backend: str | None = None  # e.g. TRITON_ATTN; None = vLLM's choice
+    vllm_gpu_mem: float = 0.90  # share of each GPU's memory vLLM may use
+    vllm_max_num_seqs: int | None = None  # sequences decoded at once (fp32 on a T4: fewer leaves room for the KV cache)
+    vllm_max_batched_tokens: int | None = None  # tokens per scheduler step
     stop_at: float | None = None  # Unix time: long stages stop cleanly before it (Kaggle's 12 h limit); resumable
 
     @classmethod
@@ -108,7 +111,9 @@ class RunConfig:
         return GenConfig(model=self.model, backend=self.backend, dtype=self.dtype,
                          max_new_tokens=self.max_new_tokens, max_model_len=self.max_model_len,
                          batch_size=self.batch_size, tensor_parallel=self.tensor_parallel,
-                         vllm_eager=self.vllm_eager, vllm_attention_backend=self.vllm_attention_backend)
+                         vllm_eager=self.vllm_eager, vllm_attention_backend=self.vllm_attention_backend,
+                         vllm_gpu_mem=self.vllm_gpu_mem, vllm_max_num_seqs=self.vllm_max_num_seqs,
+                         vllm_max_batched_tokens=self.vllm_max_batched_tokens)
 
     def select_items(self, items):
         """Items in the run: chosen subtasks, first n_per_subtask of each (file order is sorted by

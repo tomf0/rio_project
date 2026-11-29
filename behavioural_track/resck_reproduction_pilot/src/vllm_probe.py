@@ -22,23 +22,20 @@ import time
 
 from .config import RunConfig
 
-CANDIDATES = [  # (name, vllm_eager, attention backend); vLLM is patched first (src/patch_vllm_t4.py)
-    ("patched", False, None),
-    ("patched + eager", True, None),
-    ("eager + FLEX_ATTENTION", True, "FLEX_ATTENTION"),
-    ("eager + XFORMERS", True, "XFORMERS"),
-    ("eager + FLASHINFER", True, "FLASHINFER"),
+CANDIDATES = [  # (name, config overrides); vLLM is patched first (src/patch_vllm_t4.py)
+    ("eager, 64 seqs, mem 0.95", ["vllm_eager=true", "vllm_max_num_seqs=64", "vllm_max_batched_tokens=4096", "vllm_gpu_mem=0.95"]),
+    ("graphs, 64 seqs, mem 0.95", ["vllm_max_num_seqs=64", "vllm_max_batched_tokens=4096", "vllm_gpu_mem=0.95"]),
+    ("eager, 32 seqs, mem 0.97", ["vllm_eager=true", "vllm_max_num_seqs=32", "vllm_max_batched_tokens=2048", "vllm_gpu_mem=0.97"]),
+    ("patched + eager", ["vllm_eager=true"]),
 ]
-SHOW = re.compile(r"Error|error:|shared memory|Using .*[Bb]ackend|backend|concurrency|not supported|"
+SHOW = re.compile(r"Error|error:|shared memory|KV cache|memory|Using .*[Bb]ackend|backend|concurrency|not supported|"
                   r"File \".*(attention|triton|inductor|flex|sampler)")
 
 
-def child(cfg: RunConfig, eager: bool, backend: str | None) -> None:
-    import dataclasses
-
+def child(cfg: RunConfig) -> None:
     from .generate import make_llm
 
-    gcfg = dataclasses.replace(cfg.gen_config(), vllm_eager=eager, vllm_attention_backend=backend)
+    gcfg = cfg.gen_config()
     t0 = time.time()
     llm = make_llm(gcfg)
     load_s = time.time() - t0
@@ -62,28 +59,26 @@ def child(cfg: RunConfig, eager: bool, backend: str | None) -> None:
 
 def main(cfg_path: str, args: list[str]) -> None:
     if args and args[0] == "--child":
-        spec = json.loads(args[1])
-        child(RunConfig.from_yaml(cfg_path, args[2:]), spec["eager"], spec["backend"])
+        child(RunConfig.from_yaml(cfg_path, args[2:] + json.loads(args[1])))
         return
     from .patch_vllm_t4 import main as patch
 
     patch()
     only = next((a.split("=", 1)[1] for a in args if a.startswith("only=")), None)
     overrides = [a for a in args if not a.startswith("only=")]
-    for name, eager, backend in CANDIDATES:
+    for name, settings in CANDIDATES:
         if only and name != only:
             continue
         print(f"\n===== trying: {name}", flush=True)
         t0 = time.time()
         r = subprocess.run([sys.executable, "-m", "src.vllm_probe", cfg_path, "--child",
-                            json.dumps({"eager": eager, "backend": backend}), *overrides],
+                            json.dumps(settings), *overrides],
                            capture_output=True, text=True, timeout=1800)
         lines = (r.stdout + "\n" + r.stderr).splitlines()
         result = [l for l in lines if l.startswith("PROBE_")]
         if r.returncode == 0 and result:
             print("\n".join(result))
-            print(f"WORKS ({time.time() - t0:.0f} s). Add to ARGS: vllm_eager={str(eager).lower()}"
-                  + (f" vllm_attention_backend={backend}" if backend else ""), flush=True)
+            print(f"WORKS ({time.time() - t0:.0f} s). Set VLLM_ARGS = \"{' '.join(settings)}\"", flush=True)
             return
         shown = [l.strip()[:300] for l in lines if SHOW.search(l)]
         print(f"FAILED (exit {r.returncode}, {time.time() - t0:.0f} s). Relevant lines:")
