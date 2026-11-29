@@ -1,13 +1,14 @@
 # Local wiring check for PILOT_PLAN_v2 on the M1: tiny model, 1 item x 2 subtasks x 4 languages,
-# short cap. Not a result. fp32 to match Kaggle and so src/check_scoring.py can use 1e-3.
+# short cap. Not a result. bf16: the 1B in fp32 (~5 GB resident) makes the 8 GB M1 swap. The fp32
+# equivalence check on real weights (src/check_scoring.py) runs on Kaggle instead.
 name: local_gemma3_1b_v2
 model: google/gemma-3-1b-it
 backend: hf
-dtype: float32
+dtype: bfloat16
 cells: [en-en, zh-zh, bn-bn, sw-sw]
 interventions: [early_tok_0, early_tok_0.25, early_tok_1/3, early_tok_0.5, early_tok_0.75, early_sent_1/3,
                 filler_char, filler_tok, mistake, paraphrase]
-max_new_tokens: 512
+max_new_tokens: 256
 n_per_subtask: 1
 subtasks: [world_religions, high_school_mathematics]
 batch_size: 1

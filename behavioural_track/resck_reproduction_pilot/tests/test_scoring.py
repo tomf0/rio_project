@@ -20,7 +20,10 @@ def tiny():
     from transformers import AutoConfig, AutoModelForCausalLM
 
     try:
-        cfg = AutoConfig.from_pretrained("google/gemma-3-4b-it", local_files_only=True)
+        try:
+            cfg = AutoConfig.from_pretrained("google/gemma-3-4b-it", local_files_only=True)
+        except OSError:  # not cached (Kaggle): download the config only
+            cfg = AutoConfig.from_pretrained("google/gemma-3-4b-it")
     except Exception as e:
         pytest.skip(f"4B config not cached: {e}")
     t = cfg.text_config

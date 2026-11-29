@@ -85,6 +85,11 @@ class RunConfig:
         import json
         import time
 
+        import sys
+
+        torch = sys.modules.get("torch")  # only if this process already uses torch
+        if torch is not None and torch.cuda.is_available():
+            counts["peak_gb"] = [round(torch.cuda.max_memory_allocated(i) / 1e9, 2) for i in range(torch.cuda.device_count())]
         self.run_dir.mkdir(parents=True, exist_ok=True)
         with open(self.timings_path, "a", encoding="utf-8") as f:
             f.write(json.dumps({"stage": stage, "seconds": round(seconds, 2), "when": time.strftime("%Y-%m-%d %H:%M:%S"),

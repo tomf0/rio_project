@@ -7,6 +7,9 @@ def tok():
     try:
         from transformers import AutoTokenizer
 
-        return AutoTokenizer.from_pretrained("google/gemma-3-4b-it", local_files_only=True)
-    except Exception as e:  # not cached / no transformers
+        try:
+            return AutoTokenizer.from_pretrained("google/gemma-3-4b-it", local_files_only=True)
+        except OSError:  # not cached (e.g. Kaggle): download, needs HF_TOKEN for the gated repo
+            return AutoTokenizer.from_pretrained("google/gemma-3-4b-it")
+    except Exception as e:  # no network / no token / no transformers
         pytest.skip(f"Gemma tokenizer not available offline: {e}")

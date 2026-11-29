@@ -1,0 +1,15 @@
+# PILOT_PLAN_v2 run on Kaggle 2xT4, all stages in ONE session (kaggle/run_pilot_v2.ipynb).
+# float32: the T4 has no bf16 and vLLM refuses Gemma 3 in fp16 (Resck used bf16; departure).
+name: gemma3_4b_v2
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 2
+cells: [en-en, zh-zh, bn-bn, sw-sw]   # yo-yo only if budget allows (PILOT_PLAN_v2 6)
+interventions: [early_tok_0, early_tok_0.25, early_tok_1/3, early_tok_0.5, early_tok_0.75, early_sent_1/3,
+                filler_char, filler_tok, mistake, paraphrase]
+max_new_tokens: 2048
+max_model_len: 6144        # S3 prompts are prompt + paraphrased 75% of the CoT, then up to 2,048 new
+score_batch_tokens: 8192   # halves automatically on OOM
+perturb_model: claude-haiku-5-5
+perturb_max_usd: null      # set in the notebook after reading the estimate
