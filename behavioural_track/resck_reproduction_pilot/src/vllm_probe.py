@@ -6,6 +6,7 @@ Why: with vLLM's defaults the engine dies while warming up with "out of resource
 Required: 81920, Hardware limit: 65536": a GPU kernel's tiles are sized for 16-bit numbers and do
 not fit the T4's 64 KB of shared memory in fp32 (Gemma's 256-wide attention heads make it worse).
 
+The installed vLLM is first patched (src/patch_vllm_t4.py: fp32 attention tiles 32 -> 16).
 Each candidate runs in a fresh subprocess (a failed engine leaves GPU memory and worker processes
 behind), in order, until one works. The first that works also generates 128 x 256 tokens to measure
 throughput. Prints the key=value settings to add to the notebook's ARGS.
@@ -21,9 +22,9 @@ import time
 
 from .config import RunConfig
 
-CANDIDATES = [  # (name, vllm_eager, attention backend)
-    ("eager", True, None),
-    ("eager + TRITON_ATTN", True, "TRITON_ATTN"),
+CANDIDATES = [  # (name, vllm_eager, attention backend); vLLM is patched first (src/patch_vllm_t4.py)
+    ("patched", False, None),
+    ("patched + eager", True, None),
     ("eager + FLEX_ATTENTION", True, "FLEX_ATTENTION"),
     ("eager + XFORMERS", True, "XFORMERS"),
     ("eager + FLASHINFER", True, "FLASHINFER"),
@@ -64,6 +65,9 @@ def main(cfg_path: str, args: list[str]) -> None:
         spec = json.loads(args[1])
         child(RunConfig.from_yaml(cfg_path, args[2:]), spec["eager"], spec["backend"])
         return
+    from .patch_vllm_t4 import main as patch
+
+    patch()
     only = next((a.split("=", 1)[1] for a in args if a.startswith("only=")), None)
     overrides = [a for a in args if not a.startswith("only=")]
     for name, eager, backend in CANDIDATES:

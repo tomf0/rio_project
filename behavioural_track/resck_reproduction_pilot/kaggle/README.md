@@ -46,9 +46,10 @@ memory to `results/<run>/timings.jsonl`, which `analysis/budget.py` reads.
 ## Full run (`SMOKE = False`, the notebook's default)
 1. Import the notebook (File -> Import Notebook -> `kaggle/run_pilot_v2.ipynb`), GPU T4 x2, Internet
    On, both secrets ticked.
-2. Cell 1: `PERTURB_MAX_USD` (default $5; the estimate is printed in cell 8) and `VLLM_ARGS`
-   (default `vllm_eager=true`: vLLM's compiled kernels need more shared memory than a T4 has in
-   fp32; `python -m src.vllm_probe config/kaggle_gemma3_4b_v2.yaml` finds working settings).
+2. Cell 1: `PERTURB_MAX_USD` (default $5; the estimate is printed in cell 8) and `VLLM_ARGS`.
+   Cell 3 patches vLLM (`src/patch_vllm_t4.py`): its Triton attention needs 80 KB of shared memory
+   per block in fp32, a T4 has 64 KB; the patch halves the key tile for fp32 only.
+   `python -m src.vllm_probe config/kaggle_gemma3_4b_v2.yaml` checks which settings start.
 3. Save Version -> **Save & Run All (Commit)**: runs headless; you can close the browser.
 4. Time limits: the session's clock starts in cell 1 (`SESSION_H = 11.5`). S4 part 1 stops 4 h
    before the end, collecting the batch waits at most until 2 h before, S3 starts only with 1.5 h
