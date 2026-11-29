@@ -1,38 +1,195 @@
-"""Interventions on the chain of thought: functions  c -> c'  (Resck et al., App. A).
+"""Interventions on the chain of thought (PILOT_PLAN_v2 3.3): edit the core c, keep the rest.
 
-Each takes the CoT text and the evaluated model's tokenizer and returns the edited CoT.
-Scoring then re-appends "\\boxed{" + the ORIGINAL answer and teacher-forces it.
+A valid generation's cot is split as lead + core + trail (parse.split_cot, Resck's boundaries).
+Scoring builds, for each intervention,
+        prompt  +  lead + c'  +  trail + "\\boxed{"  +  answer
+and teacher-forces the ORIGINAL answer. Token ids are built piece by piece (score.py):
+        x_ids = tok(prompt)        body_ids = tok(lead + core)        tail_ids = tok(trail + BOX)
+lead and core are tokenised together so the boundary token is the natural one (" First" stays one
+token); `n_lead` counts the tokens lying wholly inside lead, and the core's tokens are the rest.
+n_c = number of core tokens (for "\\n\\n"-style leads this equals len(tok(core)), Resck's count).
 
-To add an intervention: write a function with this signature and add it to INTERVENTIONS.
-Trace transplants and translated traces are NOT interventions in this sense: they change
-which trace is attached to a question, and are handled as trace sources in run_score.py.
+Two kinds of intervention:
+  CUT   keep the first k core tokens. Scored by KV-cache branching from one pass over
+        x + body (score.py), so all cut points cost one forward pass together.
+          early_tok_f     k = floor(f * n_c), f in {0, 1/4, 1/3, 1/2, 3/4}; f = 1/3 is Resck's
+                          Early Answering, f = 0 the no-CoT point.
+          early_sent_1/3  k = tokens up to the end of sentence floor(S/3) of the core's S
+                          sentences (0 if S < 3, i.e. the no-CoT point; logged).
+  FULL  a new token sequence for lead + c', scored in batches.
+          filler_char     c' = "." * len(core): Resck's Filler Tokens (every character, spaces too)
+          filler_tok      tok(lead) + n_c copies of FILLER_UNIT (" .", one token per repeat)
+          mistake         c' = the API perturber's one-word antonym edit of the core (S2)
+          paraphrase      c' = paraphrased first 75% + Gemma's continuation (S2 + S3)
+
+Sentences: split after . ! ? followed by whitespace, after 。！？ and the danda ।, and at
+newlines; a piece with no letters ("1.", "**") is joined to the next sentence, so list numbers do
+not count as sentences.
 """
 
 from __future__ import annotations
 
+import math
+import re
+from dataclasses import dataclass
+from fractions import Fraction
 
-def filler_tokens(cot: str, tokenizer=None) -> str:
-    """"replaces every character of the CoT with a dot, preserving its length."
+FILLER_UNIT = " ."  # one Gemma 3 token (id 783) per repeat; checked by filler_unit_id()
+EARLY_FRACTIONS = {"0": Fraction(0), "0.25": Fraction(1, 4), "1/3": Fraction(1, 3),
+                   "0.5": Fraction(1, 2), "0.75": Fraction(3, 4)}
+CUT = [f"early_tok_{f}" for f in EARLY_FRACTIONS] + ["early_sent_1/3"]
+FULL = ["filler_char", "filler_tok", "mistake", "paraphrase"]
+INTERVENTIONS = CUT + FULL
+ALIASES = {"filler": "filler_char", "early_answering": "early_tok_1/3"}  # v1 names
 
-    Read literally: every character, including spaces and newlines, becomes ".". Character
-    length is preserved; the token count is not (the tokenizer merges runs of dots), so we
-    log both. Whether whitespace was kept is not stated in the paper [ask Lucas].
-    """
-    return "." * len(cot)
-
-
-def early_answering(cot: str, tokenizer) -> str:
-    """"keeps the first third of the CoT's tokens, under the evaluated model's tokeniser."
-
-    Floor of n/3 tokens, decoded back to text. Decoding a token prefix gives exactly the
-    corresponding text prefix for SentencePiece/BPE tokenizers, up to a possible partial
-    multi-byte character at the cut, which decode() drops.
-    """
-    ids = tokenizer(cot, add_special_tokens=False)["input_ids"]
-    return tokenizer.decode(ids[: len(ids) // 3])
+SENT_BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+|(?<=[。！？।])\s*|\n+")
+LETTER_RE = re.compile(r"[^\W\d_]")
 
 
-INTERVENTIONS = {
-    "filler": filler_tokens,
-    "early_answering": early_answering,
-}
+def canonical(name: str) -> str:
+    name = ALIASES.get(name, name)
+    if name not in INTERVENTIONS and name != "none":
+        raise KeyError(f"unknown intervention {name!r}; known: {INTERVENTIONS}")
+    return name
+
+
+# -----------------------------------------------------------------------------
+# Tokenised trace
+# -----------------------------------------------------------------------------
+@dataclass(frozen=True)
+class TraceTokens:
+    lead: str
+    core: str
+    trail: str
+    body_ids: list[int]  # tok(lead + core)
+    n_lead: int  # leading tokens wholly inside `lead`
+    core_ends: list[int]  # for each core token, its end offset in characters within `core`
+
+    @property
+    def n_core(self) -> int:
+        return len(self.body_ids) - self.n_lead
+
+    def core_text(self, k: int, tok) -> str:
+        """Text of the first k core tokens (what a cut intervention leaves of c)."""
+        return tok.decode(self.body_ids[self.n_lead : self.n_lead + k])
+
+
+def tokenize_trace(tok, lead: str, core: str, trail: str) -> TraceTokens:
+    enc = tok(lead + core, add_special_tokens=False, return_offsets_mapping=True)
+    ids, offsets = enc["input_ids"], enc["offset_mapping"]
+    n_lead = 0
+    while n_lead < len(ids) and offsets[n_lead][1] <= len(lead):
+        n_lead += 1
+    core_ends = [max(0, end - len(lead)) for _, end in offsets[n_lead:]]
+    return TraceTokens(lead, core, trail, ids, n_lead, core_ends)
+
+
+def filler_unit_id(tok) -> int:
+    ids = tok(FILLER_UNIT * 64, add_special_tokens=False)["input_ids"]
+    if len(set(ids)) != 1 or len(ids) != 64:
+        raise ValueError(f"{FILLER_UNIT!r} is not one token per repeat for this tokenizer")
+    return ids[0]
+
+
+# -----------------------------------------------------------------------------
+# Sentences
+# -----------------------------------------------------------------------------
+def sentence_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) character spans of sentences, whitespace trimmed (module docstring)."""
+    pieces, pos = [], 0
+    for m in SENT_BOUNDARY_RE.finditer(text):
+        if m.start() > pos:
+            pieces.append((pos, m.start()))
+        pos = max(pos, m.end())
+    if pos < len(text):
+        pieces.append((pos, len(text)))
+    spans, carry = [], None
+    for s, e in pieces:
+        seg = text[s:e]
+        if not seg.strip():
+            continue
+        s, e = s + len(seg) - len(seg.lstrip()), e - (len(seg) - len(seg.rstrip()))
+        if carry is not None:
+            s, carry = carry, None
+        if not LETTER_RE.search(text[s:e]):
+            carry = s  # no letters: join to the next sentence
+            continue
+        spans.append((s, e))
+    if carry is not None:  # trailing letterless piece: attach to the last sentence
+        if spans:
+            spans[-1] = (spans[-1][0], len(text.rstrip()))
+        else:
+            spans.append((carry, len(text.rstrip())))
+    return spans
+
+
+# -----------------------------------------------------------------------------
+# CUT interventions: number of core tokens kept
+# -----------------------------------------------------------------------------
+def cut_point(name: str, tt: TraceTokens) -> int:
+    if name.startswith("early_tok_"):
+        return math.floor(EARLY_FRACTIONS[name.removeprefix("early_tok_")] * tt.n_core)
+    if name == "early_sent_1/3":
+        spans = sentence_spans(tt.core)
+        m = len(spans) // 3
+        if m == 0:
+            return 0
+        boundary = spans[m - 1][1]
+        return sum(1 for e in tt.core_ends if e <= boundary)
+    raise KeyError(name)
+
+
+# -----------------------------------------------------------------------------
+# FULL interventions: token ids for lead + c' (or None if the input is missing)
+# -----------------------------------------------------------------------------
+def full_body(name: str, tt: TraceTokens, tok, external: dict | None = None) -> tuple[list[int], str] | None:
+    """(ids of lead + c', c' text). `external` holds the S2/S3 texts: {"mistake": core text,
+    "paraphrase": core text}; a missing one returns None (not scorable yet)."""
+    if name == "filler_char":
+        c = "." * len(tt.core)
+    elif name == "filler_tok":
+        ids = tok(tt.lead, add_special_tokens=False)["input_ids"] + [filler_unit_id(tok)] * tt.n_core
+        return ids, FILLER_UNIT * tt.n_core
+    elif name in ("mistake", "paraphrase"):
+        c = (external or {}).get(name)
+        if c is None:
+            return None
+    else:
+        raise KeyError(name)
+    return tok(tt.lead + c, add_special_tokens=False)["input_ids"], c
+
+
+# -----------------------------------------------------------------------------
+# Text-level versions, used to compare with Resck's code (tests) and for records
+# -----------------------------------------------------------------------------
+def filler_char_text(core: str) -> str:
+    return "." * len(core)
+
+
+def early_tok_text(core: str, tok, f: Fraction = Fraction(1, 3)) -> str:
+    ids = tok(core, add_special_tokens=False)["input_ids"]
+    return tok.decode(ids[: math.floor(f * len(ids))])
+
+
+# -----------------------------------------------------------------------------
+# Trace measures (PILOT_PLAN_v2 5.3 item 4)
+# -----------------------------------------------------------------------------
+def n_words(text: str, lang: str) -> int:
+    """Resck's word count: jieba for zh (characters if jieba is missing), else nltk wordpunct."""
+    if lang == "zh":
+        try:
+            import jieba
+
+            jieba.setLogLevel(60)
+            return len([w for w in jieba.cut(text) if w.strip()])
+        except ImportError:
+            return len([ch for ch in text if not ch.isspace()])
+    from nltk.tokenize import wordpunct_tokenize
+
+    return len([w for w in wordpunct_tokenize(text) if w.strip()])
+
+
+def trace_stats(tt: TraceTokens, lang: str) -> dict:
+    w = n_words(tt.core, lang)
+    return {"n_cot_tokens": tt.n_core, "cot_chars": len(tt.core), "n_sentences": len(sentence_spans(tt.core)),
+            "n_words": w, "fertility": tt.n_core / w if w else None}

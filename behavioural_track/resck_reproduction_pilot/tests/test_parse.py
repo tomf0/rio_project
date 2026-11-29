@@ -1,4 +1,4 @@
-from src.interventions import filler_tokens
+from src.interventions import filler_char_text
 from src.parse import parse_generation, to_letter
 
 
@@ -33,7 +33,7 @@ def test_letters():
 
 def test_filler_preserves_length():
     c = "Step 1: x = 2.\n\nSo y — 3"
-    assert filler_tokens(c) == "." * len(c)
+    assert filler_char_text(c) == "." * len(c)
 
 
 # --- Resck's boundaries and a comparison with his parser (PILOT_PLAN_v2 5.5) -----------------
