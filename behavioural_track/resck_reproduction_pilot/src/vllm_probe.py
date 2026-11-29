@@ -26,8 +26,12 @@ from .config import RunConfig
 # token of a step): 8192 -> ~4.3 GiB, 4096 -> 2.54 GiB per GPU on Kaggle, leaving 0.26 / 0.77 GiB
 # for the KV cache (one 6144-token request needs 0.83 GiB). 1024 leaves ~3.5 GiB.
 CANDIDATES = [  # (name, config overrides); vLLM is patched first (src/patch_vllm_t4.py)
-    ("graphs, 1024 tok/step", ["vllm_max_num_seqs=64", "vllm_max_batched_tokens=1024", "vllm_gpu_mem=0.95"]),
+    # ran on Kaggle 2026-11-29 (via run_generate): 32 traces in 258 s, KV cache 12,791 tokens
+    ("eager, 1024 tok/step, len 4608", ["vllm_eager=true", "vllm_max_num_seqs=64", "vllm_max_batched_tokens=1024",
+                                        "vllm_gpu_mem=0.95", "max_model_len=4608"]),
     ("eager, 1024 tok/step", ["vllm_eager=true", "vllm_max_num_seqs=64", "vllm_max_batched_tokens=1024", "vllm_gpu_mem=0.95"]),
+    # CUDA graphs: the probe hung with no GPU activity on this one (torch.compile on Kaggle's CPUs?); tried last
+    ("graphs, 1024 tok/step", ["vllm_max_num_seqs=64", "vllm_max_batched_tokens=1024", "vllm_gpu_mem=0.95"]),
     ("eager, 512 tok/step, len 4608", ["vllm_eager=true", "vllm_max_num_seqs=32", "vllm_max_batched_tokens=512",
                                        "vllm_gpu_mem=0.95", "max_model_len=4608"]),
 ]
