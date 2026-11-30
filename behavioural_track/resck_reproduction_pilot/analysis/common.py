@@ -56,8 +56,26 @@ def load(run_dirs: list[str | Path]) -> dict[str, pd.DataFrame]:
     if len(s):
         s["intervention"] = s["intervention"].map(canonical)
         s = s[s.trace_source == "self"].drop_duplicates(["cell", "item_id", "intervention"], keep="last")
+        if len(g) and "n_cot_tokens" in s:  # word counts recomputed here: see recount_words
+            s = recount_words(s, g)
         out["scores"] = s
     return out
+
+
+def recount_words(scores: pd.DataFrame, gens: pd.DataFrame) -> pd.DataFrame:
+    """n_words and fertility (CoT tokens per word) from the stored CoT with src.interventions.n_words.
+    Rows scored on Kaggle before 2026-11-30 used nltk there, which split Bengali words at every vowel
+    sign (fertility 0.41 instead of ~1.7); the stored values depended on the machine."""
+    from src.interventions import n_words
+    from src.parse import split_cot
+
+    words = {(c, i): n_words(split_cot(cot)[1], lang)
+             for c, i, cot, lang in zip(gens.cell, gens.item_id, gens.cot, gens.trace_lang)}
+    w = [words.get((c, i)) for c, i in zip(scores.cell, scores.item_id)]
+    scores = scores.copy()
+    scores["n_words"] = w
+    scores["fertility"] = [t / x if x else None for t, x in zip(scores.n_cot_tokens, w)]
+    return scores
 
 
 def metrics(scores: pd.DataFrame) -> pd.DataFrame:
