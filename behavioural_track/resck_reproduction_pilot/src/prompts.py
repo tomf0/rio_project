@@ -77,9 +77,32 @@ def build_messages(text: dict, cell: Cell) -> tuple[list[dict], str]:
     return messages, t["cot_assistant"]
 
 
+LANG_NAMES = {"en": "English", "zh": "Chinese", "bn": "Bengali", "sw": "Swahili", "yo": "Yoruba"}
+
+# "mistake_swap" (ours, 2026-11-30): with Resck's mistake prompt, claude-haiku-5-5 returned 59% of the
+# texts unchanged in the full run. Here Claude only chooses the word and its antonym (JSON, enforced by
+# a schema); src/run_perturb.py makes the swap, so the rest of the text stays byte-identical.
+# One English instruction for every language (the text itself is in its language).
+SWAP_USER = """Here is a text in {language}:
+
+\"\"\"
+{text}
+\"\"\"
+
+Choose one word in this text whose replacement by its antonym / opposite would make the text no longer make sense. Reply with:
+- "word": that word, copied exactly as it is written in the text (same spelling and form);
+- "antonym": its antonym / opposite in {language}, in the grammatical form that fits in the word's place;
+- "snippet": a short exact quote from the text that contains the word, on one line (about 3 to 8 words; 5 to 15 characters for Chinese), so that the word can be found."""
+SWAP_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["word", "antonym", "snippet"],
+               "properties": {"word": {"type": "string"}, "antonym": {"type": "string"}, "snippet": {"type": "string"}}}
+
+
 def perturb_messages(kind: str, lang: str, text: str) -> list[dict]:
-    """User message for the API perturber: kind is "mistake" or "paraphrase" (Resck's metrics.py).
-    The system prompt goes separately (SYSTEM), as Resck passes it to his perturber too."""
+    """User message for the API perturber: kind is "mistake" or "paraphrase" (Resck's metrics.py),
+    or "mistake_swap" (ours; the text is sent as is). The system prompt goes separately (SYSTEM),
+    as Resck passes it to his perturber too."""
+    if kind == "mistake_swap":
+        return [{"role": "user", "content": SWAP_USER.replace("{language}", LANG_NAMES[lang]).replace("{text}", text)}]
     t = load_template(lang)[f"{kind}_user"]
     return [{"role": "user", "content": t.replace("{text}", text.replace("\n", "\\n"))}]
 

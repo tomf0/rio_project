@@ -25,7 +25,7 @@ from analysis.common import early_curve, lang_sort, load, metrics, spearman_ci
 from src.interventions import INTERVENTIONS
 
 KEY_PAIRS = [("early_tok_1/3", "filler_char"), ("early_tok_1/3", "early_sent_1/3"), ("filler_char", "filler_tok"),
-             ("early_tok_1/3", "mistake"), ("filler_char", "mistake"), ("mistake", "paraphrase")]
+             ("early_tok_1/3", "mistake_swap"), ("filler_char", "mistake_swap"), ("mistake_swap", "paraphrase")]
 KIND_STYLE = {"knowledge": ("#257de0", "o"), "reasoning": ("#f47230", "s")}  # dataviz palette slots 1-2
 
 

@@ -48,10 +48,10 @@ import unicodedata
 from .config import RunConfig
 from .langid import language_profile
 from .parse import split_cot
-from .prompts import SYSTEM, perturb_messages, unescape_perturbed
+from .prompts import SWAP_SCHEMA, SYSTEM, perturb_messages, unescape_perturbed
 from .run_score import read_jsonl
 
-KINDS = ("mistake", "paraphrase")
+KINDS = ("mistake", "paraphrase", "mistake_swap")  # requested only when in cfg.interventions
 PREAMBLE_RE = re.compile(r"^\s*(?:sure|certainly|of course|okay|ok|here(?:'s| is| are)|below is)\b[^\n]{0,160}:\s*\n+", re.I)
 REFUSAL_RE = re.compile(r"^\s*(?:i'm sorry|i am sorry|sorry|i can't|i cannot|i can not|i won't|i'm unable|i am unable|as an ai)\b", re.I)
 
@@ -73,7 +73,7 @@ def request_texts(g: dict, tok, frac: float) -> dict[str, str]:
     """{kind: text to perturb} for one valid generation."""
     core = split_cot(g["cot"])[1]
     ids = tok(core, add_special_tokens=False)["input_ids"]  # Resck: encode(reasoning)
-    return {"mistake": core, "paraphrase": tok.decode(ids[: int(len(ids) * frac)])}
+    return {"mistake": core, "paraphrase": tok.decode(ids[: int(len(ids) * frac)]), "mistake_swap": core}
 
 
 def build_requests(cfg: RunConfig, tok) -> list[dict]:
@@ -86,13 +86,14 @@ def build_requests(cfg: RunConfig, tok) -> list[dict]:
             continue
         for kind, text in request_texts(g, tok, cfg.paraphrase_frac).items():
             cid = custom_id(g["cell"], g["item_id"], kind)
-            if cid in done or cid in pending or not text.strip():
+            if kind not in cfg.interventions or cid in done or cid in pending or not text.strip():
                 continue
+            params = {"model": cfg.perturb_model, "max_tokens": cfg.perturb_max_tokens, "system": SYSTEM,
+                      "thinking": {"type": "disabled"}, "messages": perturb_messages(kind, g["trace_lang"], text)}
+            if kind == "mistake_swap":  # a small JSON object, enforced by the schema
+                params.update(max_tokens=1024, output_config={"format": {"type": "json_schema", "schema": SWAP_SCHEMA}})
             reqs.append({"custom_id": cid, "cell": g["cell"], "item_id": g["item_id"], "lang": g["trace_lang"],
-                         "kind": kind, "input": text,
-                         "params": {"model": cfg.perturb_model, "max_tokens": cfg.perturb_max_tokens, "system": SYSTEM,
-                                    "thinking": {"type": "disabled"},
-                                    "messages": perturb_messages(kind, g["trace_lang"], text)}})
+                         "kind": kind, "input": text, "params": params})
     return reqs
 
 
@@ -214,7 +215,92 @@ def fidelity(kind: str, lang: str, text_in: str, text_out: str, stop_reason: str
     }
 
 
+# -----------------------------------------------------------------------------
+# mistake_swap: Claude names a word and its antonym; we make the swap
+# -----------------------------------------------------------------------------
+def _word_char(ch: str) -> bool:
+    return unicodedata.category(ch)[0] in "LMN"  # letters, combining marks, digits
+
+
+def _nfd_index(text: str) -> tuple[str, dict[int, int]]:
+    """Character-by-character NFD of text, and {NFD offset: original offset} at character starts."""
+    parts, starts, k = [], {}, 0
+    for i, ch in enumerate(text):
+        d = unicodedata.normalize("NFD", ch)
+        starts[k] = i
+        parts.append(d)
+        k += len(d)
+    starts[k] = len(text)
+    return "".join(parts), starts
+
+
+def _hits(hay: str, needle: str, whole_word: bool, lo: int = 0, hi: int | None = None) -> list[int]:
+    """Offsets of needle in hay[lo:hi]; with whole_word, only where neither neighbour is a word character."""
+    hi = len(hay) if hi is None else hi
+    out, i = [], hay.find(needle, lo)
+    while i != -1 and i + len(needle) <= hi:
+        j = i + len(needle)
+        if not whole_word or ((i == 0 or not _word_char(hay[i - 1])) and (j == len(hay) or not _word_char(hay[j]))):
+            out.append(i)
+        i = hay.find(needle, i + 1)
+    return out
+
+
+def apply_swap(text: str, word: str, antonym: str, snippet: str, lang: str) -> tuple[str | None, str]:
+    """(text with `word` replaced by `antonym`, how it was located) or (None, why not).
+    The occurrence is the one inside `snippet` when the snippet occurs once (whitespace-insensitive);
+    otherwise the word must occur exactly once. Matching ignores Unicode composition (Gemma writes
+    Bengali U+09DF where Claude writes U+09AF U+09BC) and, except in Chinese, needs whole words.
+    Everything outside the replaced word is returned byte for byte."""
+    nfd = lambda x: _nfd_index(x)[0]
+    word, antonym, snippet = word.strip(), antonym.strip(), snippet.strip()
+    if not word or not antonym:
+        return None, "empty word or antonym"
+    if nfd(word) == nfd(antonym):
+        return None, "antonym equals word"
+    td, starts = _nfd_index(text)
+    wd, whole = nfd(word), lang != "zh"
+    found = None
+    if snippet:
+        spans = [m.span() for m in re.finditer(r"\s+".join(map(re.escape, nfd(snippet).split())), td)]
+        if len(spans) == 1:
+            inside = _hits(td, wd, whole, *spans[0])
+            if len(inside) == 1:
+                found = (inside[0], "snippet")
+    if found is None:
+        everywhere = _hits(td, wd, whole)
+        if len(everywhere) != 1:
+            return None, "word not found" if not everywhere else f"word occurs {len(everywhere)} times"
+        found = (everywhere[0], "unique word")
+    k, how = found
+    if k not in starts or k + len(wd) not in starts:
+        return None, "match splits a character"
+    i, j = starts[k], starts[k + len(wd)]
+    return text[:i] + antonym + text[j:], how
+
+
+def make_swap_row(req: dict, raw: str, stop_reason: str | None, usage: dict, source: str) -> dict:
+    try:
+        ans = json.loads(raw)
+        word, antonym, snippet = ans["word"], ans["antonym"], ans.get("snippet", "")
+        out, how = apply_swap(req["input"], word, antonym, snippet, req["lang"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        word = antonym = snippet = None
+        out, how = None, "no JSON answer"
+    out = out or ""
+    stats = edit_stats(req["input"], out, req["lang"]) if out else {"one_edit": False, "sim": None}
+    return {"custom_id": req["custom_id"], "cell": req["cell"], "item_id": req["item_id"], "lang": req["lang"],
+            "kind": req["kind"], "model": req["params"]["model"], "source": source, "input": req["input"],
+            "raw": raw, "output": out, "preamble_stripped": False, "stop_reason": stop_reason, "usage": usage,
+            "word": word, "antonym": antonym, "snippet": snippet, "swap": how if out else None,
+            "swap_failed": None if out else how, "changed": bool(out) and out != req["input"],
+            "one_edit": stats["one_edit"], "sim": stats["sim"], "lang_ok": None,
+            "refused": stop_reason == "refusal"}
+
+
 def make_row(req: dict, raw: str, stop_reason: str | None, usage: dict, source: str) -> dict:
+    if req["kind"] == "mistake_swap":
+        return make_swap_row(req, raw, stop_reason, usage, source)
     out, pre = clean(raw)
     out = match_spelling(out, req["input"])
     return {"custom_id": req["custom_id"], "cell": req["cell"], "item_id": req["item_id"], "lang": req["lang"],
@@ -262,7 +348,7 @@ def estimate(cfg: RunConfig, reqs: list[dict], client=None, per_group: int = 4) 
         else:
             per_char, overhead = 1 / 1.5, 150
         g_in = chars * per_char + overhead * len(rs)
-        g_out = 1.1 * chars * per_char
+        g_out = 80 * len(rs) if kind == "mistake_swap" else 1.1 * chars * per_char  # swap: a small JSON object
         tin, tout = tin + g_in, tout + g_out
         detail[f"{lang}/{kind}"] = {"n": len(rs), "tokens_in": round(g_in), "tokens_out": round(g_out),
                                     "tokens_per_char": round(per_char, 3)}
@@ -316,7 +402,8 @@ def cmd_test(cfg, tok, n=3):
             used_in, used_out = used_in + row["usage"]["input_tokens"], used_out + row["usage"]["output_tokens"]
             print(f"\n===== {r['custom_id']}  stop={msg.stop_reason}  usage={row['usage']}")
             print("--- INPUT\n" + r["input"] + "\n--- RAW OUTPUT\n" + row["raw"])
-            print("--- FIDELITY " + json.dumps({k: row[k] for k in ("changed", "one_edit", "sim", "lang_ok", "refused", "preamble_stripped")}))
+            keys = ("changed", "one_edit", "sim", "lang_ok", "refused", "preamble_stripped", "word", "antonym", "swap", "swap_failed")
+            print("--- FIDELITY " + json.dumps({k: row[k] for k in keys if k in row}, ensure_ascii=False))
     print(f"\n[perturb] test: {len(chosen)} requests, {used_in} in + {used_out} out tokens, "
           f"cost ${cost_usd(cfg, used_in, used_out, batch=False):.4f} (synchronous price)")
     return chosen

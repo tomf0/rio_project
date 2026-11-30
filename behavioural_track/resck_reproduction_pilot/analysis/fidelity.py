@@ -34,7 +34,8 @@ def table(pert: pd.DataFrame, cont: pd.DataFrame, gens: pd.DataFrame) -> pd.Data
     rows = []
     for (lang, task, kind), g in pert.groupby(["lang", "task", "kind"]):
         r = {"lang": lang, "task": task, "perturbation": kind, "n": len(g), "changed": _share(g.changed),
-             "one_edit": _share(g.one_edit) if kind == "mistake" else np.nan,
+             "one_edit": _share(g.one_edit) if kind.startswith("mistake") else np.nan,
+             "swap_failed": _share(g.swap_failed.notna()) if kind == "mistake_swap" and "swap_failed" in g else np.nan,
              "sim_median": g.sim.median(), "sim_p10": g.sim.quantile(0.10), "lang_ok": _share(g.lang_ok),
              "refused": _share(g.refused), "preamble": _share(g.preamble_stripped)}
         if kind == "paraphrase" and len(cont):

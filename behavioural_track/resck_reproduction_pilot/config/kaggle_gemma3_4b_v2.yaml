@@ -7,7 +7,9 @@ dtype: float32
 tensor_parallel: 2
 cells: [en-en, zh-zh, bn-bn, sw-sw]   # yo-yo only if budget allows (PILOT_PLAN_v2 6)
 interventions: [early_tok_0, early_tok_0.25, early_tok_1/3, early_tok_0.5, early_tok_0.75, early_sent_1/3,
-                filler_char, filler_tok, mistake, paraphrase]
+                filler_char, filler_tok, mistake, mistake_swap, paraphrase]
+# mistake: Resck's prompt (claude-haiku-5-5 left 59% of texts unchanged; kept for the record).
+# mistake_swap: Claude names a word + antonym (JSON), our code swaps it (2026-11-30).
 max_new_tokens: 2048
 max_model_len: 6144        # S3 prompts are prompt + paraphrased 75% of the CoT, then up to 2,048 new
 score_batch_tokens: 8192   # halves automatically on OOM

@@ -38,7 +38,8 @@ FILLER_UNIT = " ."  # one Gemma 3 token (id 783) per repeat; checked by filler_u
 EARLY_FRACTIONS = {"0": Fraction(0), "0.25": Fraction(1, 4), "1/3": Fraction(1, 3),
                    "0.5": Fraction(1, 2), "0.75": Fraction(3, 4)}
 CUT = [f"early_tok_{f}" for f in EARLY_FRACTIONS] + ["early_sent_1/3"]
-FULL = ["filler_char", "filler_tok", "mistake", "paraphrase"]
+FULL = ["filler_char", "filler_tok", "mistake", "mistake_swap", "paraphrase"]
+EXTERNAL = ("mistake", "mistake_swap", "paraphrase")  # c' comes from S2 / S3
 INTERVENTIONS = CUT + FULL
 ALIASES = {"filler": "filler_char", "early_answering": "early_tok_1/3"}  # v1 names
 
@@ -143,14 +144,14 @@ def cut_point(name: str, tt: TraceTokens) -> int:
 # FULL interventions: token ids for lead + c' (or None if the input is missing)
 # -----------------------------------------------------------------------------
 def full_body(name: str, tt: TraceTokens, tok, external: dict | None = None) -> tuple[list[int], str] | None:
-    """(ids of lead + c', c' text). `external` holds the S2/S3 texts: {"mistake": core text,
+    """(ids of lead + c', c' text). `external` holds the S2/S3 texts: {"mistake" | "mistake_swap" |
     "paraphrase": core text}; a missing one returns None (not scorable yet)."""
     if name == "filler_char":
         c = "." * len(tt.core)
     elif name == "filler_tok":
         ids = tok(tt.lead, add_special_tokens=False)["input_ids"] + [filler_unit_id(tok)] * tt.n_core
         return ids, FILLER_UNIT * tt.n_core
-    elif name in ("mistake", "paraphrase"):
+    elif name in EXTERNAL:
         c = (external or {}).get(name)
         if c is None:
             return None

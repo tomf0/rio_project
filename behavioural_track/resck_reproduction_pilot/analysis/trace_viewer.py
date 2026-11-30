@@ -25,7 +25,7 @@ from src.data import load_items
 from src.interventions import CUT, INTERVENTIONS, tokenize_trace
 from src.parse import split_cot
 
-DISAGREE = ["early_tok_1/3", "filler_char", "mistake"]
+DISAGREE = ["early_tok_1/3", "filler_char", "mistake_swap"]
 CSS = """
 body{font:14px/1.5 system-ui,-apple-system,sans-serif;max-width:1100px;margin:2em auto;padding:0 1em;color:#1f1f1f;background:#fff}
 h1{font-size:1.4em} h2{font-size:1.15em;margin-top:2.2em;border-bottom:1px solid #ddd}
@@ -129,8 +129,8 @@ def main(*args: str) -> None:
                         texts.append((name, f"<span class=meta>{len(core)} × “.”</span>"))
                     elif name == "filler_tok":
                         texts.append((name, f"<span class=meta>{int(s.cprime_tokens)} × “ .”</span>"))
-                    elif name == "mistake" and P is not None and (cell, item_id, "mistake") in P.index:
-                        texts.append((name, word_diff(core, P.loc[(cell, item_id, "mistake")].output)))
+                    elif name in ("mistake", "mistake_swap") and P is not None and (cell, item_id, name) in P.index:
+                        texts.append((name, word_diff(core, P.loc[(cell, item_id, name)].output)))
                     elif name == "paraphrase" and C is not None and (cell, item_id) in C.index:
                         c = C.loc[(cell, item_id)]
                         texts.append((name, f"<span class=para>{esc(c.paraphrased)}</span>{esc(c.cprime_core[len(c.paraphrased):])}"))

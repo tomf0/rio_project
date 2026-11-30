@@ -82,3 +82,70 @@ def test_match_spelling_bengali_ya():
     mixed = "নিয\u09bcে প্রক্রি\u09dfা"  # Gemma uses both spellings in one trace
     claude = "নিয\u09bcে প্রক্রি\u09af\u09bcা নয়"  # NFC throughout, plus an added word
     assert match_spelling(claude, mixed) == mixed + " নয়"
+
+
+# --- mistake_swap: Claude names a word and its antonym, we swap it ------------------------------
+def test_swap_replaces_one_whole_word_and_keeps_the_rest_byte_identical():
+    from src.run_perturb import apply_swap
+
+    text = "The price increases, so demand falls.\n\nIn short, demand falls when the price increases."
+    out, how = apply_swap(text, "increases", "decreases", "The price increases, so", "en")
+    assert how == "snippet" and out == text.replace("increases", "decreases", 1)
+    out, how = apply_swap(text, "short", "long", "", "en")
+    assert how == "unique word" and out == text.replace("short", "long")
+    assert apply_swap(text, "falls", "rises", "", "en") == (None, "word occurs 2 times")  # no snippet: ambiguous
+    assert apply_swap(text, "in", "out", "", "en")[0] is None  # "in" only inside "In"? case-sensitive, and never inside "increases"
+    assert apply_swap(text, "rise", "fall", "", "en") == (None, "word not found")
+    assert apply_swap(text, "price", "price", "", "en") == (None, "antonym equals word")
+
+
+def test_swap_snippet_ignores_whitespace_differences():
+    from src.run_perturb import apply_swap
+
+    text = "First,  the rate is high.\nLater the rate is high again."
+    out, how = apply_swap(text, "high", "low", "First, the rate is high.", "en")
+    assert how == "snippet" and out == "First,  the rate is low.\nLater the rate is high again."
+
+
+def test_swap_bengali_spelling_and_chinese_substrings():
+    from src.run_perturb import apply_swap
+
+    gemma = "দাম বৃদ্ধি পায়া যায়। চাহিদা কমে।"  # Gemma's precomposed U+09DF
+    claude_word = "পায়া"  # Claude's NFC spelling of the same word
+    out, how = apply_swap(gemma, claude_word, "হারা", "বৃদ্ধি পায়া যায়", "bn")
+    assert out == gemma.replace("পায়া", "হারা") and how == "snippet"
+    zh = "所以价格上升，需求下降。"
+    out, how = apply_swap(zh, "上升", "下降", "价格上升", "zh")
+    assert out == "所以价格下降，需求下降。" and how == "snippet"  # Chinese: no word boundaries needed
+
+
+def test_swap_row_from_json():
+    import json
+
+    from src.run_perturb import make_row
+
+    req = {"custom_id": "en-en__x__1__mistake_swap", "cell": "en-en", "item_id": "x/1", "lang": "en",
+           "kind": "mistake_swap", "input": ORIG, "params": {"model": "m"}}
+    row = make_row(req, json.dumps({"word": "increases", "antonym": "decreases", "snippet": "increases"}), "end_turn", {}, "t")
+    assert row["changed"] and row["one_edit"] and row["output"] == ORIG.replace("increases", "decreases", 1)
+    bad = make_row(req, "not json", "end_turn", {}, "t")
+    assert bad["output"] == "" and bad["swap_failed"] == "no JSON answer" and not bad["changed"]
+
+
+def test_swap_requests_only_when_listed_and_with_a_schema(tmp_path, monkeypatch, tok):
+    import json
+
+    from src.config import RunConfig
+    from src.run_perturb import build_requests
+
+    monkeypatch.setattr("src.config.PILOT_DIR", tmp_path)
+    gen = {"cell": "en-en", "item_id": "x/1", "valid": True, "trace_lang": "en", "cot": "\n\nThe rate increases. So B.\n\n"}
+    for extra in ([], ["mistake_swap"]):
+        cfg = RunConfig.from_yaml("config/local_gemma3_1b_v2.yaml", ["name=t", f"interventions={['mistake', 'paraphrase'] + extra}"])
+        cfg.run_dir.mkdir(parents=True, exist_ok=True)
+        cfg.generations_path.write_text(json.dumps(gen) + "\n")
+        kinds = {r["kind"]: r for r in build_requests(cfg, tok)}
+        assert set(kinds) == {"mistake", "paraphrase", *extra}
+    swap = kinds["mistake_swap"]["params"]
+    assert swap["output_config"]["format"]["type"] == "json_schema" and "output_config" not in kinds["mistake"]["params"]
+    assert "The rate increases. So B." in swap["messages"][0]["content"]  # sent as is, newlines not escaped

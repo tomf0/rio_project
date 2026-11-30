@@ -22,7 +22,7 @@ import time
 from dataclasses import asdict, dataclass
 
 from .config import RunConfig
-from .interventions import CUT, FULL, TraceTokens, cut_point, full_body, tokenize_trace, trace_stats
+from .interventions import CUT, EXTERNAL, FULL, TraceTokens, cut_point, full_body, tokenize_trace, trace_stats
 from .parse import BOX, split_cot
 
 
@@ -53,11 +53,11 @@ def build_pieces(g: dict, tok) -> Pieces:
 
 
 def external_texts(cfg: RunConfig) -> dict[tuple[str, str], dict]:
-    """(cell, item_id) -> {"mistake": core text, "paraphrase": core text} from S2 and S3."""
+    """(cell, item_id) -> {"mistake" | "mistake_swap": core text, "paraphrase": core text} from S2 and S3."""
     out: dict[tuple[str, str], dict] = {}
     for r in read_jsonl(cfg.perturbations_path):
-        if r["kind"] == "mistake" and r.get("output"):
-            out.setdefault((r["cell"], r["item_id"]), {})["mistake"] = r["output"]
+        if r["kind"] in ("mistake", "mistake_swap") and r.get("output"):
+            out.setdefault((r["cell"], r["item_id"]), {})[r["kind"]] = r["output"]
     for r in read_jsonl(cfg.continuations_path):
         if r.get("valid"):
             out.setdefault((r["cell"], r["item_id"]), {})["paraphrase"] = r["cprime_core"]
@@ -90,12 +90,12 @@ def main(cfg: RunConfig) -> None:
 
     def todo(g, group):
         return [n for n in names if n in group and (g["cell"], g["item_id"], "self", n) not in done
-                and (n not in ("mistake", "paraphrase") or n in ext.get((g["cell"], g["item_id"]), {}))]
+                and (n not in EXTERNAL or n in ext.get((g["cell"], g["item_id"]), {}))]
 
     cut_jobs = [(g, todo(g, ["none"] + CUT)) for g in gens]
     cut_jobs = [(g, ns) for g, ns in cut_jobs if ns]
     full_jobs = [(g, n) for g in gens for n in todo(g, FULL)]
-    waiting = sum(1 for g in gens for n in ("mistake", "paraphrase") if n in names
+    waiting = sum(1 for g in gens for n in EXTERNAL if n in names
                   and n not in ext.get((g["cell"], g["item_id"]), {}) and (g["cell"], g["item_id"], "self", n) not in done)
     print(f"[score] {cfg.name}: {len(gens)} valid generations, {len(done)} rows done; to do: "
           f"{sum(len(ns) for _, ns in cut_jobs)} cut rows ({len(cut_jobs)} branched passes), "
