@@ -158,5 +158,19 @@ def test_swap_quote_with_markdown_and_quote_without_the_word():
             "* **C:** Elevating the pH and buffering capacity *allowing a faster influx* - wrong.\nElevating it.")
     out, how = apply_swap(text, "Elevating", "Reducing", "Elevating the pH and buffering capacity allowing a faster efflux", "en")
     assert how == "snippet" and out == text.replace("Elevating", "Reducing", 1)  # the first line's occurrence
-    # Claude's quote does not contain its word (seen in the 3-request test): no guess when the word repeats
-    assert apply_swap(text, "Elevating", "Reducing", "a faster influx", "en") == (None, "word occurs 3 times")
+    # a repeated quote (options A and C start alike, seen in the 12-request test): the first of the tied places
+    out, how = apply_swap(text, "Elevating", "Reducing", "Elevating the pH and buffering capacity", "en")
+    assert out == text.replace("Elevating", "Reducing", 1) and how.startswith("closest quote (1.00, first of 2 tied")
+    # a quote that matches nowhere near any occurrence: no guess
+    assert apply_swap(text, "Elevating", "Reducing", "completely unrelated words here", "en")[0] is None
+
+
+def test_swap_misquoted_bengali_finds_the_right_occurrence():
+    """12-request test: Claude quoted 'এই লিশনের ফলে সাধারণত টোন কমে যায়' but the trace reads
+    '... নিউরনের লিশনের ফলে সাধারণত টোন কমে যায়'; কমে occurs elsewhere too."""
+    from src.run_perturb import apply_swap
+
+    text = ("পেশির শক্তি কমে যায়। নিউরনের লিশনের ফলে সাধারণত টোন কমে যা\u09df, কারণ সংকেত আসে না। "
+            "রিফ্লেক্স কমে যায়।")
+    out, how = apply_swap(text, "কমে", "বাড়ে", "এই লিশনের ফলে সাধারণত টোন কমে যা\u09af\u09bc", "bn")
+    assert how.startswith("closest quote") and out == text.replace("টোন কমে", "টোন বাড়ে")

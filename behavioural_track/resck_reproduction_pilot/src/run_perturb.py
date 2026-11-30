@@ -246,11 +246,30 @@ def _hits(hay: str, needle: str, whole_word: bool, lo: int = 0, hi: int | None =
     return out
 
 
+QUOTE_MIN_SIM = 0.6  # a window around the word must be at least this similar to Claude's quote
+QUOTE_TIE = 0.02     # windows this close to the best count as tied; the first is used
+
+
+def _closest_to_quote(td: str, wd: str, sd: str, positions: list[int]) -> tuple[int, str] | None:
+    """Among occurrences of wd at `positions` in td, the one whose surrounding window (as long as the
+    quote sd, with the word where the quote has it) is most similar to sd; ties go to the first."""
+    a = sd.find(wd) if wd in sd else max(0, (len(sd) - len(wd)) // 2)
+    b = max(0, len(sd) - a - len(wd))
+    sims = [difflib.SequenceMatcher(None, td[max(0, k - a): k + len(wd) + b], sd, autojunk=False).ratio() for k in positions]
+    best = max(sims)
+    if best < QUOTE_MIN_SIM:
+        return None
+    tied = [k for k, x in zip(positions, sims) if x >= best - QUOTE_TIE]
+    return tied[0], f"closest quote ({best:.2f}" + (f", first of {len(tied)} tied)" if len(tied) > 1 else ")")
+
+
 def apply_swap(text: str, word: str, antonym: str, snippet: str, lang: str) -> tuple[str | None, str]:
     """(text with `word` replaced by `antonym`, how it was located) or (None, why not).
     The occurrence is the one inside `snippet` when the snippet occurs once (ignoring differences in
-    whitespace and Markdown markers * # _ `);
-    otherwise the word must occur exactly once. Matching ignores Unicode composition (Gemma writes
+    whitespace and Markdown markers * # _ `); else the word's only occurrence; else, when Claude's
+    quote is inexact or repeated, the occurrence whose surroundings are most similar to the quote
+    (similarity >= QUOTE_MIN_SIM; identical surroundings: the first). The method is recorded.
+    Matching ignores Unicode composition (Gemma writes
     Bengali U+09DF where Claude writes U+09AF U+09BC) and, except in Chinese, needs whole words.
     Everything outside the replaced word is returned byte for byte."""
     nfd = lambda x: _nfd_index(x)[0]
@@ -271,9 +290,16 @@ def apply_swap(text: str, word: str, antonym: str, snippet: str, lang: str) -> t
                 found = (inside[0], "snippet")
     if found is None:
         everywhere = _hits(td, wd, whole)
-        if len(everywhere) != 1:
-            return None, "word not found" if not everywhere else f"word occurs {len(everywhere)} times"
-        found = (everywhere[0], "unique word")
+        if not everywhere:
+            return None, "word not found"
+        if len(everywhere) == 1:
+            found = (everywhere[0], "unique word")
+        elif snippet:  # the quote is inexact or repeated: the occurrence whose surroundings best match it
+            found = _closest_to_quote(td, wd, nfd(snippet), everywhere)
+            if found is None:
+                return None, f"word occurs {len(everywhere)} times, none near the quote"
+        else:
+            return None, f"word occurs {len(everywhere)} times"
     k, how = found
     if k not in starts or k + len(wd) not in starts:
         return None, "match splits a character"
