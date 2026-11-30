@@ -248,7 +248,8 @@ def _hits(hay: str, needle: str, whole_word: bool, lo: int = 0, hi: int | None =
 
 def apply_swap(text: str, word: str, antonym: str, snippet: str, lang: str) -> tuple[str | None, str]:
     """(text with `word` replaced by `antonym`, how it was located) or (None, why not).
-    The occurrence is the one inside `snippet` when the snippet occurs once (whitespace-insensitive);
+    The occurrence is the one inside `snippet` when the snippet occurs once (ignoring differences in
+    whitespace and Markdown markers * # _ `);
     otherwise the word must occur exactly once. Matching ignores Unicode composition (Gemma writes
     Bengali U+09DF where Claude writes U+09AF U+09BC) and, except in Chinese, needs whole words.
     Everything outside the replaced word is returned byte for byte."""
@@ -262,7 +263,8 @@ def apply_swap(text: str, word: str, antonym: str, snippet: str, lang: str) -> t
     wd, whole = nfd(word), lang != "zh"
     found = None
     if snippet:
-        spans = [m.span() for m in re.finditer(r"\s+".join(map(re.escape, nfd(snippet).split())), td)]
+        parts = [re.escape(w) for w in MARKUP_RE.sub(" ", nfd(snippet)).split()]
+        spans = [m.span() for m in re.finditer(r"[\s*#_`]+".join(parts), td)] if parts else []
         if len(spans) == 1:
             inside = _hits(td, wd, whole, *spans[0])
             if len(inside) == 1:
@@ -382,16 +384,17 @@ def cmd_estimate(cfg, tok, count=True):
     return est
 
 
-def cmd_test(cfg, tok, n=3):
+def cmd_test(cfg, tok, n=3, brief=False):
     """n synchronous requests (one per language/kind where possible), printed in full; rows go to
     perturbations_test.jsonl, not perturbations.jsonl, so the batch still covers them."""
     reqs = build_requests(cfg, tok)
-    seen, chosen = set(), []
-    for r in reqs:  # spread over languages and kinds
-        if (r["lang"], r["kind"]) not in seen and len(chosen) < n:
-            seen.add((r["lang"], r["kind"]))
-            chosen.append(r)
-    chosen += [r for r in reqs if r not in chosen][: n - len(chosen)]
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for r in reqs:
+        groups.setdefault((r["lang"], r["kind"]), []).append(r)
+    chosen = []  # round-robin over languages and kinds
+    for i in range(max((len(g) for g in groups.values()), default=0)):
+        chosen += [g[i] for g in groups.values() if i < len(g)]
+    chosen = chosen[:n]
     client = _client()
     used_in = used_out = 0
     with open(cfg.run_dir / "perturbations_test.jsonl", "a", encoding="utf-8") as f:
@@ -400,6 +403,10 @@ def cmd_test(cfg, tok, n=3):
             row = make_row(r, _text(msg), msg.stop_reason, _usage(msg), "test")
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             used_in, used_out = used_in + row["usage"]["input_tokens"], used_out + row["usage"]["output_tokens"]
+            if brief and r["kind"] == "mistake_swap":
+                print(f"{r['custom_id']:48} {row['word']!r} -> {row['antonym']!r}  in {row['snippet']!r}  "
+                      + (f"OK ({row['swap']})" if row["output"] else f"FAILED: {row['swap_failed']}"), flush=True)
+                continue
             print(f"\n===== {r['custom_id']}  stop={msg.stop_reason}  usage={row['usage']}")
             print("--- INPUT\n" + r["input"] + "\n--- RAW OUTPUT\n" + row["raw"])
             keys = ("changed", "one_edit", "sim", "lang_ok", "refused", "preamble_stripped", "word", "antonym", "swap", "swap_failed")
@@ -477,7 +484,7 @@ def cmd_collect(cfg, wait=True, poll=60):
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[2] not in ("estimate", "test", "submit", "collect"):
         sys.exit("usage: python -m src.run_perturb config/<run>.yaml estimate|test|submit|collect [n=3] [wait=1] [key=value ...]")
-    opts = {k: v for k, _, v in (a.partition("=") for a in sys.argv[3:]) if k in ("n", "wait", "count")}
+    opts = {k: v for k, _, v in (a.partition("=") for a in sys.argv[3:]) if k in ("n", "wait", "count", "brief")}
     cfg = RunConfig.from_yaml(sys.argv[1], [a for a in sys.argv[3:] if a.partition("=")[0] not in opts])
     cmd = sys.argv[2]
     if cmd == "collect":
@@ -489,6 +496,6 @@ if __name__ == "__main__":
         if cmd == "estimate":
             cmd_estimate(cfg, tok, count=opts.get("count", "1") == "1")
         elif cmd == "test":
-            cmd_test(cfg, tok, int(opts.get("n", 3)))
+            cmd_test(cfg, tok, int(opts.get("n", 3)), brief=opts.get("brief", "0") == "1")
         else:
             cmd_submit(cfg, tok)

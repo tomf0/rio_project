@@ -149,3 +149,14 @@ def test_swap_requests_only_when_listed_and_with_a_schema(tmp_path, monkeypatch,
     swap = kinds["mistake_swap"]["params"]
     assert swap["output_config"]["format"]["type"] == "json_schema" and "output_config" not in kinds["mistake"]["params"]
     assert "The rate increases. So B." in swap["messages"][0]["content"]  # sent as is, newlines not escaped
+
+
+def test_swap_quote_with_markdown_and_quote_without_the_word():
+    from src.run_perturb import apply_swap
+
+    text = ("* **A:** Elevating the pH and buffering capacity *allowing a faster efflux* - good.\n"
+            "* **C:** Elevating the pH and buffering capacity *allowing a faster influx* - wrong.\nElevating it.")
+    out, how = apply_swap(text, "Elevating", "Reducing", "Elevating the pH and buffering capacity allowing a faster efflux", "en")
+    assert how == "snippet" and out == text.replace("Elevating", "Reducing", 1)  # the first line's occurrence
+    # Claude's quote does not contain its word (seen in the 3-request test): no guess when the word repeats
+    assert apply_swap(text, "Elevating", "Reducing", "a faster influx", "en") == (None, "word occurs 3 times")

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -175,8 +176,21 @@ def early_tok_text(core: str, tok, f: Fraction = Fraction(1, 3)) -> str:
 # -----------------------------------------------------------------------------
 # Trace measures (PILOT_PLAN_v2 5.3 item 4)
 # -----------------------------------------------------------------------------
+def _char_class(ch: str) -> int:
+    """0 whitespace, 1 word character, 2 anything else. Word characters as the `regex` module's \\w
+    (which nltk uses when installed): letters, combining marks, decimal digits, letter numbers,
+    connector punctuation such as "_"."""
+    if ch.isspace():
+        return 0
+    cat = unicodedata.category(ch)
+    return 1 if cat[0] in "LM" or cat in ("Nd", "Nl", "Pc") else 2
+
+
 def n_words(text: str, lang: str) -> int:
-    """Resck's word count: jieba for zh (characters if jieba is missing), else nltk wordpunct."""
+    """Resck's word count: jieba for zh (characters if jieba is missing); otherwise nltk's wordpunct
+    rule (runs of word characters, runs of punctuation), written out here so that combining marks
+    always count as word characters. nltk under Kaggle's Python 3.13 split Bengali words at every
+    vowel sign (883 'words' for a 214-word trace), which made fertility depend on the machine."""
     if lang == "zh":
         try:
             import jieba
@@ -185,9 +199,13 @@ def n_words(text: str, lang: str) -> int:
             return len([w for w in jieba.cut(text) if w.strip()])
         except ImportError:
             return len([ch for ch in text if not ch.isspace()])
-    from nltk.tokenize import wordpunct_tokenize
-
-    return len([w for w in wordpunct_tokenize(text) if w.strip()])
+    count, prev = 0, 0
+    for ch in text:
+        c = _char_class(ch)
+        if c and c != prev:
+            count += 1
+        prev = c
+    return count
 
 
 def trace_stats(tt: TraceTokens, lang: str) -> dict:

@@ -89,12 +89,12 @@ SWAP_USER = """Here is a text in {language}:
 {text}
 \"\"\"
 
-Choose one word in this text whose replacement by its antonym / opposite would make the text no longer make sense. Reply with:
-- "word": that word, copied exactly as it is written in the text (same spelling and form);
-- "antonym": its antonym / opposite in {language}, in the grammatical form that fits in the word's place;
-- "snippet": a short exact quote from the text that contains the word, on one line (about 3 to 8 words; 5 to 15 characters for Chinese), so that the word can be found."""
-SWAP_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["word", "antonym", "snippet"],
-               "properties": {"word": {"type": "string"}, "antonym": {"type": "string"}, "snippet": {"type": "string"}}}
+Choose one word in this text whose replacement by its antonym / opposite would make the text no longer make sense. Reply with, in this order:
+- "snippet": a short exact quote from the text, on one line, that contains the word you will change (about 3 to 8 words; 5 to 15 characters for Chinese);
+- "word": the word to change, copied exactly from your snippet (same spelling and form); it must appear in the snippet;
+- "antonym": its antonym / opposite in {language}, in the grammatical form that fits in the word's place."""
+SWAP_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["snippet", "word", "antonym"],
+               "properties": {"snippet": {"type": "string"}, "word": {"type": "string"}, "antonym": {"type": "string"}}}
 
 
 def perturb_messages(kind: str, lang: str, text: str) -> list[dict]:
