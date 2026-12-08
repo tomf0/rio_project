@@ -30,3 +30,22 @@ when the pod stops).
   tests (his code is not on the pod; they ran on Tom's Mac in phase A). The last was the Qwen3
   tokeniser test; after fetching only the Qwen tokeniser files it passes (A-D are single tokens
   in Qwen3 too): tests/test_scoring.py 14 passed.
+
+## Step 1: checks that need the real model (18:55-19:10)
+
+- `accelerate` was missing (HF `device_map="auto"` needs it; Kaggle had it preinstalled): installed
+  (1.x) and added to requirements.txt.
+- `src/check_scoring.py` extended (no definition changed): the batch check now covers every FULL
+  intervention that needs no API input (filler_char, filler_tok, filler_tok_0.5, filler_tok_2,
+  placebo_format), in chunks of 8 sequences (filler_tok_2 reaches ~5k tokens), and it also fails if
+  answer_letter or the set of top-20 token ids differs from the fresh pass.
+- **Input:** 20 pilot traces (results/check_scoring_sample/, not committed), 5 per language
+  (en/zh/bn/sw): the longest valid trace (2,008-2,017 core tokens, so the cache crop crosses the
+  1,024-token sliding window) plus the 5th, 25th, 50th, 75th percentile by length. fp32, A40, tol 1e-3.
+- **Result: OK.**
+  - branch vs fresh (140 cut points): max |d log z| 2.2e-4, |d p_first| 3.2e-5, |d p_rival| 3.5e-5,
+    |d P(A..D)| 3.5e-5, 0 letter/top-20 mismatches.
+  - batch vs fresh (100 FULL rows): max |d log z| 5.3e-4, |d p_first| 4.4e-5, |d p_rival| 6.9e-5,
+    |d P(A..D)| 6.9e-5, 0 mismatches.
+  - Branching: 14.5 s for all cut points of 20 traces vs 32.8 s with fresh passes.
+- tests/test_scoring.py (tiny random 4B-architecture model + real tokenisers, incl. Qwen3's): 14 passed.

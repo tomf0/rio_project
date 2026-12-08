@@ -7,6 +7,7 @@
 vllm
 transformers
 torch
+accelerate   # device_map="auto" in HF loading (Kaggle had it preinstalled)
 
 # data, perturber, analysis
 huggingface_hub
