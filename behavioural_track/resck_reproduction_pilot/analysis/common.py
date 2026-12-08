@@ -53,12 +53,35 @@ def read_jsonl(path: Path) -> pd.DataFrame:
         return pd.DataFrame([json.loads(line) for line in f if line.strip()])
 
 
-def load(run_dirs: list[str | Path]) -> dict[str, pd.DataFrame]:
-    """generations, scores, perturbations, continuations of one or more run folders, concatenated."""
+EXCLUSIONS_PATH = Path(__file__).resolve().parents[1] / "data" / "exclusions.csv"
+
+
+def load_exclusions(path: Path | None = None) -> set[tuple[str, str]]:
+    """(item_id, lang) pairs left out of every analysis: translation errors that change the answer and
+    spreadsheet-damaged MMMLU options, found by analysis/row_alignment.py and agreed with Tom (8 Dec).
+    Per language: the item stays in the other languages."""
+    path = Path(path or EXCLUSIONS_PATH)
+    if not path.exists():
+        return set()
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    return set(zip(df.item_id, df.lang))
+
+
+def load(run_dirs: list[str | Path], exclude: bool = True) -> dict[str, pd.DataFrame]:
+    """generations, scores, perturbations, continuations of one or more run folders, concatenated.
+    With exclude (default), rows of the (item_id, language) pairs in data/exclusions.csv are dropped;
+    the language is taken from the cell ("bn-bn" -> bn)."""
     out = {}
+    excl = load_exclusions() if exclude else set()
     for name in ["generations", "scores", "perturbations", "continuations"]:
         frames = [read_jsonl(Path(d) / f"{name}.jsonl") for d in run_dirs]
-        out[name] = pd.concat([f for f in frames if len(f)], ignore_index=True) if any(len(f) for f in frames) else pd.DataFrame()
+        df = pd.concat([f for f in frames if len(f)], ignore_index=True) if any(len(f) for f in frames) else pd.DataFrame()
+        if excl and len(df):
+            drop = [(i, c.split("-")[-1]) in excl for i, c in zip(df.item_id, df.cell)]
+            if any(drop):
+                print(f"[load] {name}: dropped {sum(drop)} rows of excluded (item, language) pairs (data/exclusions.csv)")
+            df = df[[not d for d in drop]].reset_index(drop=True)
+        out[name] = df
     g = out["generations"]
     if len(g):
         g["lang"] = g["trace_lang"]

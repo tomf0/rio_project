@@ -203,3 +203,27 @@ def test_spearman_matches_pandas_with_ties():
         a, b = rng.integers(0, 5, 30).astype(float), rng.normal(size=30)
         want = np.corrcoef(pd.Series(a).rank(), pd.Series(b).rank())[0, 1]  # pandas average ranks
         assert spearman(a, b) == pytest.approx(want)
+
+
+def test_load_drops_excluded_item_language_pairs(tmp_path, monkeypatch):
+    """data/exclusions.csv is per (item, language): the same item stays in the other languages."""
+    import analysis.common as common
+
+    d = tmp_path / "run"
+    d.mkdir()
+    rows = [{"cell": c, "item_id": i, "trace_lang": c[:2]} for c in ["en-en", "bn-bn"] for i in ["x/1", "x/2"]]
+    _write(d / "generations.jsonl", rows)
+    excl = tmp_path / "exclusions.csv"
+    excl.write_text("item_id,lang,reason,found_by\nx/1,bn,test,test\n", encoding="utf-8")
+    monkeypatch.setattr(common, "EXCLUSIONS_PATH", excl)
+    g = common.load([d])["generations"]
+    assert sorted(zip(g.cell, g.item_id)) == [("bn-bn", "x/2"), ("en-en", "x/1"), ("en-en", "x/2")]
+    assert len(common.load([d], exclude=False)["generations"]) == 4
+
+
+def test_committed_exclusions_are_valid_items():
+    from analysis.common import load_exclusions
+
+    ids = {it.item_id for it in load_items()}
+    excl = load_exclusions()
+    assert excl and all(i in ids and l in {"es", "zh", "ja", "ar", "bn", "sw", "yo"} for i, l in excl)

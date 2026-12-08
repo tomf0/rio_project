@@ -23,7 +23,10 @@ Not doing: more lit review, cultural direction, looped models, new metrics.
    = None in src/data.py). Same items in every language. Floor if compute is short: 50 per subtask.
 5. **Redux:** labels matched to English MMLU by normalised text (src/data.py match_redux);
    keep "ok" only, drop the rest from every language. MMMLU rows mapped to MMLU by position
-   within subject; current guard = row counts + answer letters agree on every row.
+   within subject; guards = row counts + answer letters agree on every row (src/data.py), and
+   the 8 Dec row-alignment check (analysis/row_alignment.py, docs/row_alignment_notes.md):
+   no row shifts. (item, language) pairs with a translation error or spreadsheet-damaged
+   options are in data/exclusions.csv (32 pairs) and dropped by analysis/common.load().
 6. **Truncation (early answering):** headline cuts by the evaluated model's tokens at 1/4, 1/3,
    1/2, 3/4 + curve area (Resck). Variant: first 1/3 of sentences.
    **Filler:** headline one dot per character (Resck). Variant: one dot per token.
@@ -109,7 +112,7 @@ letter after the edit (en / zh / bn / sw): no reasoning 36/46/100/98%; first 1/3
       Christine's parametric scoring saves the same fields.
 - [ ] Re-score the 30 Nov pilot traces with this (no new generations): exact renormalised gaps
       for Ej's question; the 7 Dec bounds (analysis/renorm_bounds.py) could not settle it.
-- [ ] Row-alignment check, MMLU vs MMMLU, per language and subject: (1) digits, formulas and
+- [x] Row-alignment check, MMLU vs MMMLU, per language and subject: (1) digits, formulas and
       Latin-script names per row; (2) LaBSE nearest neighbour within subject = own row;
       (3) read the flagged rows by hand.
 - [ ] Add es, ja, ar to MMMLU_FILES (src/data.py), prompts/ (Resck's verbatim) and langid.py;

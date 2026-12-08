@@ -117,9 +117,10 @@ def load_mmmlu(lang: str) -> dict[str, list[dict]]:
     import pandas as pd
 
     df = pd.read_csv(_download("openai/MMMLU", MMMLU_FILES[lang]), dtype=str, keep_default_na=False)
-    # Known label bug (seen in SW_KE): college_mathematics is labelled
-    # "college_mathematics_test.csv_sw-KE.csv". Strip anything after "_test.csv".
-    df["Subject"] = df["Subject"].str.replace(r"_test\.csv.*$", "", regex=True)
+    # Known label bugs: college_mathematics is labelled "college_mathematics_test.csv_sw-KE.csv" (SW_KE)
+    # and "..._test.csv_YO-NG.csv" (YO_NG); security_studies is "security_studies_test-sw-KE.csv" (SW_KE).
+    # Strip anything from "_test." or "_test-" on (checked 8 Dec, docs/row_alignment_notes.md).
+    df["Subject"] = df["Subject"].str.replace(r"_test[.\-].*$", "", regex=True)
     out = {}
     for subtask, g in df.groupby("Subject", sort=False):
         out[subtask] = [{"question": r.Question, "options": [r.A, r.B, r.C, r.D], "gold": r.Answer}
