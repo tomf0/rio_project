@@ -47,8 +47,20 @@ Not doing: more lit review, cultural direction, looped models, new metrics.
      Decide which goes in the tables (or both).
    - Open with Christine: per-item aggregation over steps (mean or max) and over epochs (final,
      mean or max); report the others as sensitivity checks.
-   - Joining per item needs the same items (Redux-ok) and a shared item_id; ideally the same
-     traces (see the 7 Dec notes on Christine's pilot code).
+   - Agreed in the 8 Dec 1:1 with Christine:
+     - Both tracks use the SAME traces: chat template, Resck's prompts, English system sentence
+       (departing from Tutek's raw "Human:/Assistant:" prompts). Whoever has CoTs first pushes
+       them to GitHub.
+     - Same items (data/items.jsonl, Redux-ok, shared item_id) and the same exclusions
+       (data/exclusions.csv).
+     - Languages: parametric uses Indonesian instead of Swahili for now (SaT cannot split
+       Swahili), so contextual-vs-parametric comparisons cover the 7 shared languages. Revisit:
+       Indonesian has no Resck prompts, no resource level and no contextual run.
+     - Christine writes a justification for her FF choice (direct answer / answer after the
+       original CoT; aggregation over steps and epochs) and gets critique before proceeding.
+     - Sample size: parametric does as many items as the budget allows; contextual uses all 760.
+       Contextual-vs-contextual pairs use every item, contextual-vs-parametric pairs the
+       parametric subset.
 8. **Valid items and pairing:** valid = non-empty CoT and non-empty answer in the last
    \boxed{} (Resck's definition, as in his Table 7; src/parse.py). The answer need not be a
    letter. Comparisons with English use items valid in both languages.
