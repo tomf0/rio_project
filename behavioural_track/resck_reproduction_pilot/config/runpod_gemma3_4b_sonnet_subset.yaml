@@ -1,0 +1,18 @@
+# Perturber-quality control (CONTROLS.md): Sonnet 5.5 vs Haiku 5.5 on a subset of model 1's traces.
+# Gemma only, mistake_swap + paraphrase, 25 items per subtask (100 per kind) per language, same items in
+# every language, seed 20261208 (src/make_subset.py builds results/gemma3_4b_main_sonnet/generations.jsonl).
+# Same prompts and code as model 1's Haiku batch; only perturb_model and prices differ.
+name: gemma3_4b_main_sonnet
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [mistake_swap, paraphrase]
+max_new_tokens: 2048
+max_model_len: 6144
+perturb_model: claude-sonnet-5-5
+perturb_price_in: 2.00     # USD per MTok, list (claude-api reference, cached 2026-11-03)
+perturb_price_out: 10.00
+perturb_batch_discount: 0.5
+perturb_max_usd: null
