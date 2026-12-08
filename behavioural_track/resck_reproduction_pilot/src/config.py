@@ -84,6 +84,10 @@ class RunConfig:
         return self.run_dir / "scores.jsonl"
 
     @property
+    def skipped_path(self) -> Path:  # S4 rows that could not be scored (too long, OOM at batch size 1)
+        return self.run_dir / "skipped.jsonl"
+
+    @property
     def timings_path(self) -> Path:  # one row per stage call, for analysis/budget.py
         return self.run_dir / "timings.jsonl"
 

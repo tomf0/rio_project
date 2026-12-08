@@ -19,6 +19,13 @@ Two kinds of intervention:
   FULL  a new token sequence for lead + c', scored in batches.
           filler_char     c' = "." * len(core): Resck's Filler Tokens (every character, spaces too)
           filler_tok      tok(lead) + n_c copies of FILLER_UNIT (" .", one token per repeat)
+          filler_tok_0.5  the same with floor(n_c / 2) copies   } dose-response for length
+          filler_tok_2    the same with 2 n_c copies            } (CONTROLS.md, added 8 Dec)
+          placebo_format  c' = core with every run of blank lines collapsed to one line break
+                          ("\n\n" -> "\n"): whitespace only, no word changed, so reliance should not
+                          change (prediction: dlogp ~ 0 in every language). On the 30 Nov pilot traces
+                          it changes 97-100% of traces and a median 0.9-1.8% of tokens per language.
+                          A trace with no blank line is unchanged (edit_changed = False): exclude it.
           mistake         c' = the API perturber's one-word antonym edit of the core (S2)
           paraphrase      c' = paraphrased first 75% + Gemma's continuation (S2 + S3)
 
@@ -29,6 +36,7 @@ not count as sentences.
 
 from __future__ import annotations
 
+import difflib
 import math
 import re
 import unicodedata
@@ -40,7 +48,9 @@ FILLER_UNIT = " ."  # one Gemma 3 token (id 783) per repeat; checked by filler_u
 EARLY_FRACTIONS = {"0": Fraction(0), "0.25": Fraction(1, 4), "1/3": Fraction(1, 3),
                    "0.5": Fraction(1, 2), "0.75": Fraction(3, 4)}
 CUT = [f"early_tok_{f}" for f in EARLY_FRACTIONS] + ["early_sent_1/3"]
-FULL = ["filler_char", "filler_tok", "mistake", "mistake_swap", "paraphrase"]
+FULL = ["filler_char", "filler_tok", "filler_tok_0.5", "filler_tok_2", "placebo_format", "mistake", "mistake_swap",
+        "paraphrase"]
+FILLER_DOSES = {"filler_tok": Fraction(1), "filler_tok_0.5": Fraction(1, 2), "filler_tok_2": Fraction(2)}
 EXTERNAL = ("mistake", "mistake_swap", "paraphrase")  # c' comes from S2 / S3
 INTERVENTIONS = CUT + FULL
 ALIASES = {"filler": "filler_char", "early_answering": "early_tok_1/3"}  # v1 names
@@ -150,9 +160,12 @@ def full_body(name: str, tt: TraceTokens, tok, external: dict | None = None) -> 
     "paraphrase": core text}; a missing one returns None (not scorable yet)."""
     if name == "filler_char":
         c = "." * len(tt.core)
-    elif name == "filler_tok":
-        ids = tok(tt.lead, add_special_tokens=False)["input_ids"] + [filler_unit_id(tok)] * tt.n_core
-        return ids, FILLER_UNIT * tt.n_core
+    elif name in FILLER_DOSES:
+        n = math.floor(FILLER_DOSES[name] * tt.n_core)
+        ids = tok(tt.lead, add_special_tokens=False)["input_ids"] + [filler_unit_id(tok)] * n
+        return ids, FILLER_UNIT * n
+    elif name == "placebo_format":
+        c = placebo_text(tt.core)
     elif name in EXTERNAL:
         c = (external or {}).get(name)
         if c is None:
@@ -160,6 +173,24 @@ def full_body(name: str, tt: TraceTokens, tok, external: dict | None = None) -> 
     else:
         raise KeyError(name)
     return tok(tt.lead + c, add_special_tokens=False)["input_ids"], c
+
+
+BLANK_LINES_RE = re.compile(r"\n{2,}")
+
+
+def placebo_text(core: str) -> str:
+    """placebo_format's c': runs of blank lines collapsed to one line break. Whitespace only."""
+    out = BLANK_LINES_RE.sub("\n", core)
+    if re.sub(r"\s", "", out) != re.sub(r"\s", "", core):  # cannot happen; guards later edits
+        raise AssertionError("placebo_format changed more than whitespace")
+    return out
+
+
+def token_diff(a: list[int], b: list[int]) -> int:
+    """Tokens that differ between two id sequences: over difflib's non-equal blocks, the larger
+    side of each (a substitution of 2 tokens by 1 counts 2)."""
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    return sum(max(i2 - i1, j2 - j1) for t, i1, i2, j1, j2 in sm.get_opcodes() if t != "equal")
 
 
 # -----------------------------------------------------------------------------

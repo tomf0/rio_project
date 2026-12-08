@@ -160,3 +160,90 @@ def test_letters_are_single_tokens(model_id):
     for L, i in zip("ABCD", ids):
         joint = tok("\\boxed{" + L + "}", add_special_tokens=False)["input_ids"]
         assert i in joint and tok.decode(joint[joint.index(i) - 1]) == "{"
+
+
+# -- run_score end to end: filler doses, placebo fields, rows that do not fit (8 Dec) --------------
+PROMPT = "<bos><start_of_turn>user\nQ?<end_of_turn>\n<start_of_turn>model\nLet's think step by step:"
+GENS = [  # en: no blank line in the core (placebo leaves it unchanged); sw: long, with blank lines
+    {"cell": "en-en", "item_id": "x/1", "trace_lang": "en", "cot": "\nFirst line. Second line.\nThird.\n", "answer": "B"},
+    {"cell": "sw-sw", "item_id": "x/2", "trace_lang": "sw",
+     "cot": "\n\n" + "\n\n".join(["Kwanza tunakumbuka ufafanuzi wa kikundi."] * 30) + "\n\n", "answer": "C"}]
+NEW = ["filler_tok", "filler_tok_0.5", "filler_tok_2", "placebo_format"]
+
+
+@pytest.fixture
+def run_env(tiny, tok, tmp_path, monkeypatch):
+    """A run folder in tmp with GENS, the tiny model behind load_scoring_model, real Gemma tokenizer."""
+    import json
+
+    import src.config
+    import src.score
+    from src.config import RunConfig
+
+    monkeypatch.setattr(src.config, "PILOT_DIR", tmp_path)
+    monkeypatch.setattr(src.score, "load_scoring_model", lambda model_id, dtype: (tiny.model, tok))
+    cfg = RunConfig(name="t", model="tiny", backend="hf", dtype="float32", cells=["en-en", "sw-sw"], interventions=NEW)
+    cfg.run_dir.mkdir(parents=True)
+    with open(cfg.generations_path, "w", encoding="utf-8") as f:
+        for g in GENS:
+            f.write(json.dumps({**g, "subtask": "x", "kind": "knowledge", "valid": True, "prompt": PROMPT}) + "\n")
+    return cfg
+
+
+def _full_len(g, name, tok):
+    from src.interventions import full_body
+    from src.run_score import build_pieces
+
+    p = build_pieces({**g, "prompt": PROMPT}, tok)
+    body, _ = full_body(name, p.tt, tok)
+    return p, p.x_ids + body + p.tail_ids
+
+
+def test_run_score_new_interventions_match_fresh(run_env, tiny, tok):
+    from src.run_score import main, read_jsonl
+
+    main(run_env)
+    rows = {(r["item_id"], r["intervention"]): r for r in read_jsonl(run_env.scores_path)}
+    assert not read_jsonl(run_env.skipped_path)
+    for g in GENS:
+        p, _ = _full_len(g, "filler_tok", tok)
+        n = p.tt.n_core
+        assert rows[(g["item_id"], "filler_tok_0.5")]["cprime_tokens"] == n // 2
+        assert rows[(g["item_id"], "filler_tok_2")]["cprime_tokens"] == 2 * n
+        for name in NEW:  # same scoring path (Scorer.batch) as filler_tok: equals a fresh pass
+            _, ctx = _full_len(g, name, tok)
+            r, ref = rows[(g["item_id"], name)], tiny.fresh(ctx, p.ans_ids)
+            assert abs(r["logz_raw"] - ref.logz_raw) < TOL and r["n_context_tokens"] == len(ctx)
+    en, sw = rows[("x/1", "placebo_format")], rows[("x/2", "placebo_format")]
+    assert en["edit_changed"] is False and en["edit_tokens"] == 0
+    assert sw["edit_changed"] is True and sw["edit_tokens"] > 0
+    assert "edit_tokens" not in rows[("x/2", "filler_tok")]
+
+
+@pytest.mark.parametrize("reason", ["too_long", "oom"])
+def test_run_score_records_rows_that_do_not_fit(run_env, tok, monkeypatch, capsys, reason):
+    import src.run_score
+    from src.run_score import main, read_jsonl
+    from src.score import Scorer
+
+    _, long_ctx = _full_len(GENS[1], "filler_tok_2", tok)  # the longest row: sw at 2x
+    cutoff = len(long_ctx)  # every other row is shorter
+    if reason == "too_long":
+        monkeypatch.setattr(src.run_score, "max_context", lambda model: cutoff)  # context + answer > cutoff
+    else:
+        real = Scorer.batch
+
+        def batch(self, contexts, ans_ids):
+            if max(map(len, contexts)) >= cutoff:
+                raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
+            return real(self, contexts, ans_ids)
+        monkeypatch.setattr(Scorer, "batch", batch)
+    main(run_env)
+    skipped = read_jsonl(run_env.skipped_path)
+    assert [(r["item_id"], r["intervention"], r["reason"], r["lang"]) for r in skipped] == [("x/2", "filler_tok_2", reason, "sw")]
+    scored = {(r["item_id"], r["intervention"]) for r in read_jsonl(run_env.scores_path)}
+    assert ("x/2", "filler_tok_2") not in scored and len(scored) == 2 * (1 + len(NEW)) - 1  # none + NEW, both items
+    out = capsys.readouterr().out
+    assert "skipped 1 rows" in out and "sw  filler_tok_2" in out
+    main(run_env)  # resumable: the skipped row is tried again (and skipped again), nothing else redone
+    assert len(read_jsonl(run_env.skipped_path)) == 2 and len(read_jsonl(run_env.scores_path)) == len(scored)

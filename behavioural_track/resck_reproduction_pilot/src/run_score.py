@@ -12,6 +12,15 @@ ORIGINAL answer after   prompt + lead + c' + trail + "\\boxed{"   (interventions
 
 It scores what it can and skips what it cannot yet (missing S2/S3 rows), so it can run before
 and after the perturber in one Kaggle session. Resumable: rows already in the file are skipped.
+
+Rows that cannot be scored are never dropped silently (8 Dec): a FULL sequence longer than the
+model's context, or one that runs out of GPU memory even alone (batch size 1), is written to
+skipped.jsonl (cell, item, intervention, lang, n_tokens, reason) and the run goes on. The end of
+the run prints the skips per language x intervention. Skipped rows are retried on the next run
+(skipped.jsonl may then hold repeats; count unique keys). They will be the LONGEST traces (e.g.
+sw at filler_tok_2), so dose comparisons must use items scored at every dose (CONTROLS.md).
+placebo_format rows also carry edit_tokens (tokens of lead + c' that differ from lead + c) and
+edit_changed (False if the trace had no blank line to collapse: Delta = 0 by construction).
 """
 
 from __future__ import annotations
@@ -19,10 +28,12 @@ from __future__ import annotations
 import json
 import sys
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass
 
 from .config import RunConfig
-from .interventions import CUT, EXTERNAL, FULL, TraceTokens, cut_point, full_body, tokenize_trace, trace_stats
+from .interventions import (CUT, EXTERNAL, FULL, TraceTokens, cut_point, full_body, token_diff, tokenize_trace,
+                            trace_stats)
 from .parse import BOX, split_cot
 
 
@@ -81,6 +92,27 @@ def interleave(gens: list[dict]) -> list[dict]:
 FULL_CHUNK = 200  # generations per round of the FULL stage (length-sorted within a round)
 
 
+def max_context(model) -> int:
+    """The model's context length (Gemma 3 keeps it in text_config)."""
+    cfg = getattr(model.config, "text_config", None) or model.config
+    return int(cfg.max_position_embeddings)
+
+
+def skip_row(g, name, n_tokens, reason) -> dict:
+    return {"cell": g["cell"], "item_id": g["item_id"], "intervention": name, "lang": g["trace_lang"],
+            "n_tokens": n_tokens, "reason": reason}
+
+
+def report_skips(skipped: list[dict]) -> None:
+    if not skipped:
+        print("[score] skipped: none", flush=True)
+        return
+    counts = Counter((r["lang"], r["intervention"], r["reason"]) for r in skipped)
+    print(f"[score] skipped {len(skipped)} rows (written to skipped.jsonl), per language x intervention:", flush=True)
+    for (lang, name, reason), n in sorted(counts.items()):
+        print(f"[score]   {lang:3} {name:16} {reason:12} {n}", flush=True)
+
+
 def main(cfg: RunConfig) -> None:
     gens = interleave([g for g in read_jsonl(cfg.generations_path) if g["valid"]])
     order = {(g["cell"], g["item_id"]): i for i, g in enumerate(gens)}
@@ -116,7 +148,9 @@ def main(cfg: RunConfig) -> None:
             pieces[key] = (p, trace_stats(p.tt, g["trace_lang"]))
         return pieces[key]
 
-    with open(cfg.scores_path, "a", encoding="utf-8") as out:
+    skipped: list[dict] = []
+    limit = max_context(model)
+    with open(cfg.scores_path, "a", encoding="utf-8") as out, open(cfg.skipped_path, "a", encoding="utf-8") as skip_out:
         # --- none + CUT: one branched pass per generation ------------------------------------
         t0, n_tok = time.time(), 0
         for i, (g, ns) in enumerate(cut_jobs, 1):
@@ -146,12 +180,24 @@ def main(cfg: RunConfig) -> None:
                            n_suffix_runs=scorer.n_suffix)
 
         # --- FULL: padded batches, longest first so an OOM shows up early -------------------
+        def skip(g, n, n_tokens, reason):
+            r = skip_row(g, n, n_tokens, reason)
+            skipped.append(r)
+            skip_out.write(json.dumps(r, ensure_ascii=False) + "\n")
+            skip_out.flush()
+
         jobs = []
         for g, n in full_jobs:
             p, stats = get(g)
             body, cprime = full_body(n, p.tt, tok, ext.get((g["cell"], g["item_id"])))
             ctx = p.x_ids + body + p.tail_ids
-            jobs.append((len(ctx) + len(p.ans_ids), len(p.ans_ids), g, n, p, stats, ctx, len(body) - p.tt.n_lead, len(cprime)))
+            if len(ctx) + len(p.ans_ids) > limit:
+                skip(g, n, len(ctx) + len(p.ans_ids), "too_long")
+                continue
+            extra = ({"edit_tokens": token_diff(p.tt.body_ids, body), "edit_changed": body != p.tt.body_ids}
+                     if n == "placebo_format" else {})
+            jobs.append((len(ctx) + len(p.ans_ids), len(p.ans_ids), g, n, p, stats, ctx, len(body) - p.tt.n_lead,
+                         len(cprime), extra))
         # rounds of FULL_CHUNK generations in interleaved order; longest first within a round (OOM shows early)
         jobs.sort(key=lambda j: (order[(j[2]["cell"], j[2]["item_id"])] // FULL_CHUNK, j[1], -j[0]))
         t0, budget, i, n_tok = time.time(), cfg.score_batch_tokens, 0, 0
@@ -165,17 +211,24 @@ def main(cfg: RunConfig) -> None:
             batch = [j for j in jobs[i : i + size] if j[1] == n_ans]
             try:
                 scores = scorer.batch([j[6] for j in batch], [j[4].ans_ids for j in batch])
-            except Exception as e:  # CUDA OOM: halve the budget and retry this batch
-                if "out of memory" not in str(e).lower() or len(batch) == 1:
+            except Exception as e:  # CUDA OOM: halve the budget and retry this batch; alone: skip the row
+                if "out of memory" not in str(e).lower():
                     raise
                 import torch
 
-                torch.cuda.empty_cache()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                if len(batch) == 1:
+                    skip(batch[0][2], batch[0][3], width, "oom")
+                    print(f"[score] OOM on one sequence of {width} tokens: skipped", flush=True)
+                    i += 1
+                    continue
                 budget //= 2
                 print(f"[score] OOM at {len(batch)} x {width} tokens; budget now {budget}", flush=True)
                 continue
-            for (_, _, g, n, p, stats, ctx, cp_tok, cp_chars), s in zip(batch, scores):
-                row = {**base_row(cfg, g, n, p, stats), "k": None, "cprime_tokens": cp_tok, "cprime_chars": cp_chars, **asdict(s)}
+            for (_, _, g, n, p, stats, ctx, cp_tok, cp_chars, extra), s in zip(batch, scores):
+                row = {**base_row(cfg, g, n, p, stats), "k": None, "cprime_tokens": cp_tok, "cprime_chars": cp_chars,
+                       **extra, **asdict(s)}
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
             n_tok += sum(j[0] for j in batch)
             i += len(batch)
@@ -183,6 +236,7 @@ def main(cfg: RunConfig) -> None:
             print(f"[score] full {i}/{len(jobs)}  batch {len(batch)} x {width}  {(time.time() - t0) / i:.2f}s per row", flush=True)
         if jobs:
             cfg.log_timing("score_full", time.time() - t0, n_rows=len(jobs), n_tokens=n_tok, batch_tokens=budget)
+    report_skips(skipped)
 
 
 if __name__ == "__main__":

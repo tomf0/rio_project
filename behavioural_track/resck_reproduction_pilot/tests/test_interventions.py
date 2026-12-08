@@ -147,3 +147,36 @@ def test_parse_then_split_matches_generation():
     p = parse_generation(g)
     lead, core, trail = p.split
     assert lead + core + trail + "\\boxed{" + p.answer + "}" + p.tail == g
+
+
+# --- Filler doses and the whitespace placebo (CONTROLS.md, 8 Dec) -----------------------------
+@pytest.mark.parametrize("name, want", [("filler_tok_0.5", lambda n: n // 2), ("filler_tok", lambda n: n),
+                                        ("filler_tok_2", lambda n: 2 * n)])
+def test_filler_doses(tok, name, want):
+    for cot in TRACES.values():
+        tt = tt_of(tok, cot)
+        ids, c = full_body(name, tt, tok)
+        n_lead = len(tok(tt.lead, add_special_tokens=False)["input_ids"])
+        assert len(ids) - n_lead == want(tt.n_core) and set(ids[n_lead:]) <= {filler_unit_id(tok)}
+        assert c == " ." * want(tt.n_core)
+
+
+def test_placebo_changes_only_whitespace_but_changes_tokens(tok):
+    from src.interventions import placebo_text, token_diff
+
+    core = "Step 1.\n\nRecall the rule.\n\n\n**Step 2:** apply it.\nSo B."
+    assert placebo_text(core) == "Step 1.\nRecall the rule.\n**Step 2:** apply it.\nSo B."
+    tt = tokenize_trace(tok, "\n\n", core, "\n\n")
+    ids, c = full_body("placebo_format", tt, tok)
+    assert c == placebo_text(core) and token_diff(tt.body_ids, ids) > 0
+    # no blank line: nothing to collapse, identical tokens (scored, flagged edit_changed = False)
+    tt = tokenize_trace(tok, "\n\n", "One line. Two.\nThree.", "\n\n")
+    assert full_body("placebo_format", tt, tok)[0] == tt.body_ids
+
+
+def test_token_diff():
+    from src.interventions import token_diff
+
+    assert token_diff([1, 2, 3], [1, 2, 3]) == 0
+    assert token_diff([1, 2, 3, 4], [1, 9, 3, 4]) == 1
+    assert token_diff([1, 2, 2, 3], [1, 5, 3]) == 2  # two tokens replaced by one: counts 2
