@@ -1,7 +1,10 @@
 """Significance tests over items (Plan 7 Dec, task 6). Every language answers the same items, so
 all tests are paired by item. Holm correction within each family (one family per table).
 
-    python -m analysis.significance results/<run>
+    python -m analysis.significance results/<run> [metric=dlogp]
+
+metric: the item-level column tested (default dlogp, the headline; e.g. dlogp_rn for the A-D
+renormalised control, flip_letter). Outputs for a metric other than dlogp get a _<metric> suffix.
 
 1. Level gaps to English (tables a, c). D_l = mean over shared items of (m_l - m_en).
    p: paired permutation, swapping the l and en values within items (= random sign flips of each
@@ -157,24 +160,28 @@ def equal_tests(w: pd.DataFrame, all_langs, rng, b_perm: int = 5_000) -> pd.Data
     return t
 
 
-def main(*run_dirs: str) -> None:
+def main(*args: str) -> None:
+    opts = dict(a.split("=", 1) for a in args if "=" in a)
+    run_dirs = [a for a in args if "=" not in a]
+    metric = opts.get("metric", "dlogp")
+    sfx = "" if metric == "dlogp" else f"_{metric}"
     d = load(list(run_dirs))
     m = metrics(d["scores"])
-    w = m.pivot_table(index=["item_id", "kind", "intervention"], columns="lang", values="dlogp")
+    w = m.pivot_table(index=["item_id", "kind", "intervention"], columns="lang", values=metric)
     langs = [l for l in lang_sort(m.lang) if l != "en"]
     rng = np.random.default_rng(20261207)
     out = Path(run_dirs[0]) / "analysis"
     pd.set_option("display.width", 250, "display.precision", 3)
     lv = level_tests(w, langs, rng)
-    lv.to_csv(out / "significance_levels.csv", index=False)
+    lv.to_csv(out / f"significance_levels{sfx}.csv", index=False)
     print(lv.to_string(index=False))
     ag = agreement_tests(w, langs, rng)
-    ag.to_csv(out / "significance_agreement.csv", index=False)
+    ag.to_csv(out / f"significance_agreement{sfx}.csv", index=False)
     print(ag.to_string(index=False))
     eq = equal_tests(w, lang_sort(m.lang), rng)
-    eq.to_csv(out / "significance_equal.csv", index=False)
+    eq.to_csv(out / f"significance_equal{sfx}.csv", index=False)
     print(eq.to_string(index=False))
-    print(f"wrote {out}/significance_*.csv")
+    print(f"wrote {out}/significance_*{sfx}.csv (metric {metric})")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,20 @@
+# Model 1 main run (CONTROLS.md, 8 Dec): Gemma-3-4B-it on one Runpod A40 (48 GB), all stages via
+# scripts/run_pipeline.sh. fp32 everywhere; vLLM needs `python -m src.patch_vllm_t4` on the A40 too
+# (fp32 attention tile, same patch as the 30 Nov pilot; docs/run_log_8dec.md step 0).
+name: gemma3_4b_main
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]   # Resck's eight (CONTROLS.md 1)
+interventions: [early_tok_0, early_tok_0.25, early_tok_1/3, early_tok_0.5, early_tok_0.75, early_sent_1/3,
+                filler_char, filler_tok, filler_tok_0.5, filler_tok_2, placebo_format, mistake_swap, paraphrase]
+# mistake_swap: Claude names a word + antonym (JSON), our code swaps it (2026-11-30). Resck's original
+# `mistake` prompt is not run (Haiku left 59% of texts unchanged in the pilot).
+max_new_tokens: 2048
+n_per_subtask: null        # all 760 Redux-ok items per language (CONTROLS.md 4)
+max_model_len: 6144        # S3 prompts are prompt + paraphrased 75% of the CoT, then up to 2,048 new
+vllm_gpu_mem: 0.90
+score_batch_tokens: 8192   # halves automatically on OOM
+perturb_model: claude-haiku-5-5
+perturb_max_usd: null      # set on the command line after reading the estimate

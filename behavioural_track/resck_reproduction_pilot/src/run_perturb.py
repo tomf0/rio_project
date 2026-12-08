@@ -76,6 +76,13 @@ def request_texts(g: dict, tok, frac: float) -> dict[str, str]:
     return {"mistake": core, "paraphrase": tok.decode(ids[: int(len(ids) * frac)]), "mistake_swap": core}
 
 
+def thinking_off(model: str) -> dict:
+    """Thinking off. Claude Sonnet 5.5 rejects {"type": "disabled"} (400); its way to turn thinking off
+    is {"type": "between_tools"} (no other field; accepted at the default effort, high). With no tools
+    in these requests that means no thinking. Haiku 5.5 accepts "disabled" at its default effort."""
+    return {"type": "between_tools"} if model.startswith("claude-sonnet-5-5") else {"type": "disabled"}
+
+
 def build_requests(cfg: RunConfig, tok) -> list[dict]:
     done = {r["custom_id"] for r in read_jsonl(cfg.perturbations_path)}
     pending = {cid for b in read_jsonl(cfg.run_dir / "perturb_batches.jsonl") if not b.get("collected")
@@ -89,7 +96,7 @@ def build_requests(cfg: RunConfig, tok) -> list[dict]:
             if kind not in cfg.interventions or cid in done or cid in pending or not text.strip():
                 continue
             params = {"model": cfg.perturb_model, "max_tokens": cfg.perturb_max_tokens, "system": SYSTEM,
-                      "thinking": {"type": "disabled"}, "messages": perturb_messages(kind, g["trace_lang"], text)}
+                      "thinking": thinking_off(cfg.perturb_model), "messages": perturb_messages(kind, g["trace_lang"], text)}
             if kind == "mistake_swap":  # a small JSON object, enforced by the schema
                 params.update(max_tokens=1024, output_config={"format": {"type": "json_schema", "schema": SWAP_SCHEMA}})
             reqs.append({"custom_id": cid, "cell": g["cell"], "item_id": g["item_id"], "lang": g["trace_lang"],

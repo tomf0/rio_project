@@ -1,6 +1,7 @@
 """Budget calculator (PILOT_PLAN_v2 6): project the full single-session run from the smoke run.
 
     python -m analysis.budget results/<smoke run> [items=760] [session_h=11] [overhead_h=0.75]
+                              [usd_per_h=0.59] [price_in=0.10] [price_out=0.50] [batch_discount=0.5]
 
 Reads the smoke run's timings.jsonl (one row per stage call, src/config.py log_timing),
 generations.jsonl and scores.jsonl, and scales each GPU stage by its natural unit:
@@ -13,7 +14,10 @@ language. overhead_h covers installs, model loads (4 processes) and the equivale
 API batch (S2) runs during S4 part 1 and costs no GPU time unless it is slower than that stage.
 
 Then the options, with their saving, against the session target (12 h Kaggle limit minus a
-margin). Under KV branching the extra Early points cost almost nothing, so PILOT_PLAN_v2's first
+margin; on a pod, the MAX_HOURS cap). Options in CONTROLS.md's order (8 Dec): drop ja first, then
+es; then the floor of 50 items per subtask. Cost (pod): hours x usd_per_h, plus the perturber
+batch scaled from the smoke run's API usage (perturbations.jsonl: tokens per request, per
+language and kind, x the full run's valid generations; prices per MTok x batch_discount). Under KV branching the extra Early points cost almost nothing, so PILOT_PLAN_v2's first
 cut (drop early_tok_0.25 / 0.75) is shown with its real (small) saving.
 """
 
@@ -114,17 +118,38 @@ def main(run_dir: str, *opts: str) -> None:
     full_rows = L.full_rows_per_gen.mean()
     if full_rows and full_rows == full_rows:
         show("drop filler_tok", project(r, L, items, full_share=(full_rows - 1) / full_rows))
-    for cap in (75, 60, 50):
+    for cap in (75, 50):  # 50 per subtask = the floor in CONTROLS.md 4
         frac = min(1.0, cap * 8 / items)
         show(f"cap {cap} items per subtask", project(r, L, int(items * frac)))
-    langs = [l for l in L.index if l != "bn"]
-    if len(langs) < len(L):
-        show("drop bn", project(r, L, items, langs=langs))
+    langs = list(L.index)
+    for drop in ("ja", "es"):  # CONTROLS.md 1: if compute is short, drop ja first, then es
+        if drop in langs:
+            langs = [l for l in langs if l != drop]
+            show(f"drop {' and '.join(x for x in ('ja', 'es') if x not in langs)}", project(r, L, items, langs=langs))
     print("\nNotes: generation and continuation rates come from a small vLLM batch, so their projections are"
           " upper bounds. The Early points share one branched pass: dropping two of them saves only their"
           " two short suffix runs per generation (measured above).")
+    usd_h = float(o.get("usd_per_h", 0.59))
+    api = perturb_usd(read_jsonl(d / "perturbations.jsonl"), gens, L, items, o)
+    print(f"\n== Cost of the full design: {base:.2f} h x ${usd_h}/h = ${base * usd_h:.2f} pod"
+          + (f" + ${api:.2f} perturber batch = ${base * usd_h + api:.2f} total" if api == api else " (no smoke API usage to scale)"))
     if base > session_h:
         print(f"\nThe full design is projected OVER the {session_h} h target: choose an option above.")
+
+
+def perturb_usd(p: pd.DataFrame, gens: pd.DataFrame, L: pd.DataFrame, items: int, o: dict) -> float:
+    """Perturber batch cost for the full run from the smoke run's usage per request (per language and kind)."""
+    if not len(p) or "usage" not in p:
+        return float("nan")
+    price_in, price_out = float(o.get("price_in", 0.10)), float(o.get("price_out", 0.50))
+    disc = float(o.get("batch_discount", 0.5))
+    p = p.assign(tin=[u["input_tokens"] for u in p.usage], tout=[u["output_tokens"] for u in p.usage])
+    per = p.groupby(["lang", "kind"])[["tin", "tout"]].mean().reset_index()
+    usd = 0.0
+    for _, r in per.iterrows():
+        n = items * L.loc[r.lang, "valid"] if r.lang in L.index else 0
+        usd += n * (r.tin * price_in + r.tout * price_out) / 1e6 * disc
+    return usd
 
 
 if __name__ == "__main__":
