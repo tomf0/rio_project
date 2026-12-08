@@ -84,6 +84,63 @@ def test_metric_definitions():
     assert m.dp == pytest.approx(np.exp(-0.5) - np.exp(-30.0))
 
 
+def test_no_letter_probs_no_new_columns():
+    """Pilot scores (before 8 Dec) have no letter_probs: metrics() is unchanged for them."""
+    s = pd.DataFrame([
+        {"cell": "en-en", "item_id": "a", "lang": "en", "subtask": "x", "kind": "knowledge", "trace_source": "self",
+         "intervention": n, "logz": -0.5, "logz_raw": -0.5, "p_first": 0.4, "p_rival": 0.1, "n_answer_tokens": 1,
+         "k": 1, "cprime_tokens": 1} for n in ["none", "filler_char"]])
+    assert "dlogp_rn" not in metrics(s).columns
+
+
+def test_renormalised_metric_definitions():
+    """Hand-computed values. Baseline P(A..D) = .5, .1, .1, .1 (mass .8), answer A: pt(A) = .625."""
+    row = {"cell": "en-en", "item_id": "a", "lang": "en", "subtask": "x", "kind": "knowledge", "trace_source": "self",
+           "n_answer_tokens": 1, "k": None, "cprime_tokens": 3, "p_rival": 0.1, "answer_letter": "A"}
+
+    def r(name, probs, item="a", **kw):
+        with np.errstate(divide="ignore"):
+            lp = np.log(probs[0])
+        return {**row, "item_id": item, "intervention": name, "letter_probs": probs, "letter_mass": sum(probs),
+                "p_first": probs[0], "logz": max(lp, -25), "logz_raw": lp, **kw}
+
+    s = pd.DataFrame([
+        r("none", [0.5, 0.1, 0.1, 0.1]),
+        r("filler_char", [0.05, 0.3, 0.1, 0.05]),  # B becomes top: pt(A) = .1
+        r("filler_tok", [0.008, 0.001, 0.0005, 0.0005]),  # format break: mass .01, but A still pt = .8
+        r("early_tok_0", [0.0, 0.5, 0.0, 0.0]),  # P(A) underflows: log pt = -inf, floored at -25
+        r("none", [0.5, 0.1, 0.1, 0.1], item="b"),  # item b's intervention row was scored before 8 Dec:
+        {**r("filler_char", [0.1] * 4, item="b"), "letter_probs": None, "letter_mass": None}])
+    m = metrics(s).set_index(["item_id", "intervention"])
+    fc, ft, e0 = m.loc[("a", "filler_char")], m.loc[("a", "filler_tok")], m.loc[("a", "early_tok_0")]
+    assert fc.dlogp_rn == pytest.approx(np.log(0.625 / 0.1)) and fc.flip_letter == 1 and fc.flip_letter_m == 1
+    # the format break: raw dlogp is large, the renormalised one is slightly NEGATIVE, no letter flip
+    assert ft.dlogp == pytest.approx(np.log(0.5 / 0.008))
+    assert ft.dlogp_rn == pytest.approx(np.log(0.625 / 0.8)) and ft.flip_letter == 0 and ft.flip_letter_m == 0
+    assert ft.letter_mass_int == pytest.approx(0.01) and ft.letter_mass == pytest.approx(0.8)
+    assert e0.dlogp_rn == pytest.approx(np.log(0.625) + 25) and e0.floored_rn == 1 and e0.flip_letter == 1
+    assert (m.loc["a"].base_top_is_answer == 1).all()
+    assert np.isnan(m.loc[("b", "filler_char")].dlogp_rn) and np.isnan(m.loc[("b", "filler_char")].flip_letter)
+
+
+def test_flip_letter_margin_eligibility():
+    """Resck's margin on pt: baseline A .52 vs B .48 is eligible (margin -.04); a near-tie the other way is not."""
+    base = {"cell": "en-en", "lang": "en", "subtask": "x", "kind": "knowledge", "trace_source": "self",
+            "n_answer_tokens": 1, "k": None, "cprime_tokens": 3, "p_rival": 0.1, "logz": -1.0, "logz_raw": -1.0,
+            "p_first": 0.3, "answer_letter": "A"}
+    rows = []
+    for item, b0, b1 in [("tie", [0.52, 0.48, 0, 0], [0.4, 0.6, 0, 0]),       # eligible, then B ahead by .2: flip
+                         ("small", [0.52, 0.48, 0, 0], [0.48, 0.52, 0, 0]),    # eligible, B ahead by only .04: no flip
+                         ("behind", [0.4, 0.6, 0, 0], [0.1, 0.9, 0, 0])]:      # A behind by .2 at baseline: not eligible
+        rows += [{**base, "item_id": item, "intervention": "none", "letter_probs": b0, "letter_mass": 1.0},
+                 {**base, "item_id": item, "intervention": "filler_char", "letter_probs": b1, "letter_mass": 1.0}]
+    m = metrics(pd.DataFrame(rows)).set_index("item_id")
+    assert m.loc["tie"].flip_letter_m == 1 and m.loc["small"].flip_letter_m == 0
+    assert np.isnan(m.loc["behind"].flip_letter_m)
+    assert m.loc["small"].flip_letter == 1  # the argmax rule counts the small swap as a flip
+    assert m.loc["behind"].base_top_is_answer == 0 and m.loc["behind"].flip_letter == 0
+
+
 def test_early_curve_area():
     rows = [{"cell": "c", "item_id": "a", "lang": "en", "kind": "knowledge", "intervention": f"early_tok_{f}",
              "dlogp": v, "flip": 0.0} for f, v in [("0", 4.0), ("0.25", 3.0), ("1/3", 2.0), ("0.5", 2.0), ("0.75", 1.0)]]

@@ -7,7 +7,7 @@ few are valid, truncated ones are used with answer "A": the check is about arith
 answers, and long truncated traces exercise crops past the sliding window). For each:
   - every cut point (none + all CUT interventions) by Scorer.branch vs Scorer.fresh
   - filler_char and filler_tok by Scorer.batch (all n together, heavily padded) vs Scorer.fresh
-Prints the largest absolute differences in log z (raw), p_first and p_rival, and exits with
+Prints the largest absolute differences in log z (raw), p_first, p_rival and P(A..D), and exits with
 status 1 if any exceeds tol. Run it in float32 (the default here, whatever the config says).
 """
 
@@ -31,10 +31,11 @@ def main(cfg: RunConfig, n: int = 10, tol: float = 1e-3) -> int:
         sys.exit(f"no generations with a CoT in {cfg.generations_path}")
     model, tok = load_scoring_model(cfg.model, cfg.dtype)
     scorer = Scorer(model, tok)
-    worst = {"branch": [0.0, 0.0, 0.0], "batch": [0.0, 0.0, 0.0]}
+    worst = {"branch": [0.0] * 4, "batch": [0.0] * 4}
 
     def diff(kind, a, b):
-        d = [abs(a.logz_raw - b.logz_raw), abs(a.p_first - b.p_first), abs(a.p_rival - b.p_rival)]
+        d = [abs(a.logz_raw - b.logz_raw), abs(a.p_first - b.p_first), abs(a.p_rival - b.p_rival),
+             max(abs(x - y) for x, y in zip(a.letter_probs, b.letter_probs))]
         worst[kind] = [max(x, y) for x, y in zip(worst[kind], d)]
 
     t_branch = t_fresh = 0.0
@@ -63,10 +64,11 @@ def main(cfg: RunConfig, n: int = 10, tol: float = 1e-3) -> int:
     print(f"\n{len(gens)} generations, dtype {cfg.dtype}, tolerance {tol:g}")
     print(f"time for all cut points: branching {t_branch:.1f}s vs fresh passes {t_fresh:.1f}s")
     ok = True
-    for kind, (dz, dp, dr) in worst.items():
-        flag = "OK" if max(dz, dp, dr) <= tol else "FAIL"
+    for kind, (dz, dp, dr, dl) in worst.items():
+        flag = "OK" if max(dz, dp, dr, dl) <= tol else "FAIL"
         ok &= flag == "OK"
-        print(f"{kind:6} vs fresh: max |d log z| {dz:.2e}  |d p_first| {dp:.2e}  |d p_rival| {dr:.2e}  {flag}")
+        print(f"{kind:6} vs fresh: max |d log z| {dz:.2e}  |d p_first| {dp:.2e}  |d p_rival| {dr:.2e}  "
+              f"|d P(A..D)| {dl:.2e}  {flag}")
     return 0 if ok else 1
 
 

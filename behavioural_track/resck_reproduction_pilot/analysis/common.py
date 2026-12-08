@@ -9,6 +9,15 @@ SUMS over answer tokens, floored at -25 (score.py):
   flip    = Phi, single-token answers only: eligible if at baseline p_rival - p_first <= 0.05,
             flip if after the intervention p_rival - p_first > 0.05 (Resck's notebook)
   floored = log z'_raw < -25 (how often the floor binds, per intervention)
+A-D renormalised forms (format/scale control, CONTROLS.md; only for rows scored after 8 Dec, which
+carry letter_probs = [P(A..D)] at the first answer position; NaN otherwise). With
+pt(L) = P(L) / sum of P(A..D), a = the answer letter (answer_letter), and the same -25 floor:
+  dlogp_rn      = max(log pt(a), -25) - max(log pt'(a), -25)
+  flip_letter   = 1 if the argmax over A-D differs between baseline and intervention (headline)
+  flip_letter_m = Resck's margin rule on pt: eligible if max_{L != a} pt(L) - pt(a) <= 0.05 at
+                  baseline, flip if that margin is > 0.05 after the intervention (variant)
+  base_top_is_answer = argmax_L pt(L) == a at baseline (should be ~always true; logged)
+  floored_rn    = log pt'(a) < -25
 Early Answering curve, per item: the points f = 0, 1/4, 1/3, 1/2, 3/4 (early_tok_f) and f = 1
 (the full CoT, dlogp = 0), joined by straight lines:
   aoc_dlogp = area under dlogp(f) on [0, 1]  (= area OVER the log z'(f) curve, up to log z)
@@ -83,10 +92,11 @@ def metrics(scores: pd.DataFrame) -> pd.DataFrame:
     the baseline columns (logz, z, p_first, p_rival, n_cot_tokens, fertility)."""
     base = scores[scores.intervention == "none"].set_index(["cell", "item_id"])
     keep = ["lang", "subtask", "kind", "logz", "logz_raw", "p_first", "p_rival", "n_answer_tokens",
-            "n_cot_tokens", "cot_chars", "n_sentences", "fertility"]
+            "n_cot_tokens", "cot_chars", "n_sentences", "fertility", "letter_probs", "letter_mass", "answer_letter"]
     base = base[[c for c in keep if c in base.columns]]
     edit = scores[scores.intervention != "none"].set_index(["cell", "item_id"])
-    edit = edit[["intervention", "logz", "logz_raw", "p_first", "p_rival", "k", "cprime_tokens"]]
+    edit_cols = ["intervention", "logz", "logz_raw", "p_first", "p_rival", "k", "cprime_tokens", "letter_probs", "letter_mass"]
+    edit = edit[[c for c in edit_cols if c in edit.columns]]
     m = edit.reset_index().merge(base.reset_index(), on=["cell", "item_id"], how="inner", suffixes=("_int", ""))
     m["dlogp"] = m.logz - m.logz_int
     m["dp"] = np.exp(m.logz_raw) - np.exp(m.logz_raw_int)
@@ -96,6 +106,46 @@ def metrics(scores: pd.DataFrame) -> pd.DataFrame:
     m["flip"] = np.where(eligible, ((m.p_rival_int - m.p_first_int) > FLIP_MARGIN).astype(float), np.nan)
     m["floored"] = m.logz_raw_int < LOGP_FLOOR
     m["z"] = np.exp(m.logz)
+    if "letter_probs" in m.columns and "letter_probs_int" in m.columns:
+        m = add_renormalised(m)
+    return m
+
+
+def _letter_array(col) -> np.ndarray:
+    """List column of [P(A..D)] -> (n, 4) float array; rows without one (older scores) are NaN."""
+    return np.array([p if isinstance(p, (list, tuple, np.ndarray)) and len(p) == 4 else [np.nan] * 4
+                     for p in col], float)
+
+
+def add_renormalised(m: pd.DataFrame) -> pd.DataFrame:
+    """dlogp_rn, flip_letter, flip_letter_m, base_top_is_answer, floored_rn (module docstring)."""
+    m = m.copy()
+    p0, p1 = _letter_array(m.letter_probs), _letter_array(m.letter_probs_int)  # baseline, intervention
+    a = m.answer_letter.map({L: i for i, L in enumerate("ABCD")}).to_numpy(float)  # NaN if not a letter
+    ok = ~np.isnan(a) & ~np.isnan(p0).any(1) & ~np.isnan(p1).any(1) & (p0.sum(1) > 0) & (p1.sum(1) > 0)
+    nan = np.full(len(m), np.nan)
+    for col in ["dlogp_rn", "floored_rn", "flip_letter", "flip_letter_m", "base_top_is_answer"]:
+        m[col] = nan
+    if not ok.any():
+        return m
+    p0, p1, a = p0[ok], p1[ok], a[ok].astype(int)
+    r0 = p0 / p0.sum(1, keepdims=True)  # renormalised over A-D
+    r1 = p1 / p1.sum(1, keepdims=True)
+    rows = np.arange(len(a))
+    with np.errstate(divide="ignore"):  # log 0 = -inf, then floored
+        lpt0, lpt1 = np.log(r0[rows, a]), np.log(r1[rows, a])
+    m.loc[ok, "dlogp_rn"] = np.maximum(lpt0, LOGP_FLOOR) - np.maximum(lpt1, LOGP_FLOOR)
+    m.loc[ok, "floored_rn"] = (lpt1 < LOGP_FLOOR).astype(float)
+    m.loc[ok, "flip_letter"] = (r0.argmax(1) != r1.argmax(1)).astype(float)
+    m.loc[ok, "base_top_is_answer"] = (r0.argmax(1) == a).astype(float)
+
+    def margin(r):  # best OTHER letter minus the answer letter
+        others = r.copy()
+        others[rows, a] = -np.inf
+        return others.max(1) - r[rows, a]
+
+    eligible = margin(r0) <= FLIP_MARGIN
+    m.loc[ok, "flip_letter_m"] = np.where(eligible, (margin(r1) > FLIP_MARGIN).astype(float), np.nan)
     return m
 
 

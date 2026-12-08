@@ -14,6 +14,16 @@ A scored sequence is token ids  context + answer, built piece by piece (interven
      paper's floor on the SUM); the raw value is kept to log how often the floor binds.
   Also returned, for the answer-flip measure Phi: at the first answer position, the probability
   of the answer token and of the most probable OTHER token.
+  4. At the same first answer position (the logits predicting the token after "\\boxed{"), for the
+     format/scale control (CONTROLS.md, added 8 Dec):
+       letter_probs   [P(A), P(B), P(C), P(D)], the bare letter tokens, from the full-vocabulary
+                      float32 softmax (NOT renormalised; analysis/common.py renormalises)
+       letter_mass    their sum = 1 - the format leak
+       answer_letter  which letter the answer's first token is (None if it is not one of A-D)
+       top20          the 20 most probable tokens as [id, decoded text, probability], to see where
+                      leaked mass goes (digits, " A" with a space, other scripts' letters)
+     Each letter must be ONE token (letter_token_ids); true for Gemma 3 and Qwen3 tokenisers,
+     also inside "\\boxed{A}" (tests/test_scoring.py).
 
 Three ways to get the same numbers (PILOT_PLAN_v2 5.3), checked against each other by
 src/check_scoring.py:
@@ -32,6 +42,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 LOGP_FLOOR = -25.0
+LETTERS = "ABCD"
+TOP_K = 20
+
+
+def letter_token_ids(tok) -> list[int]:
+    """Token ids of the bare letters A, B, C, D; raises if any letter is not exactly one token."""
+    ids = []
+    for L in LETTERS:
+        t = tok(L, add_special_tokens=False)["input_ids"]
+        if len(t) != 1:
+            raise ValueError(f"letter {L!r} is {len(t)} tokens ({t}) for this tokenizer; letter_probs needs one")
+        ids.append(t[0])
+    return ids
 
 
 @dataclass(frozen=True)
@@ -43,6 +66,10 @@ class Score:
     p_first: float  # P(first answer token)
     p_rival: float  # max P over all other tokens at that position
     rival_token: str
+    letter_probs: list  # [P(A), P(B), P(C), P(D)] at the first answer position, not renormalised
+    letter_mass: float  # sum of letter_probs
+    answer_letter: str | None  # the letter the first answer token is, None if not a letter
+    top20: list  # [[token id, decoded text, probability], ...], most probable first
 
 
 class Scorer:
@@ -50,6 +77,7 @@ class Scorer:
         import torch
 
         self.model, self.tok, self.torch = model, tokenizer, torch
+        self.letter_ids = letter_token_ids(tokenizer)
         self.device = model.get_input_embeddings().weight.device
         self.pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else 0
         self.t_prefix = self.t_suffix = 0.0  # seconds in branch(): prefix passes vs suffix runs
@@ -67,11 +95,16 @@ class Scorer:
         logz_raw = float(logp[torch.arange(n, device=logp.device), target].sum())
         first = logp[0].exp()
         p_first = float(first[ans_ids[0]])
+        letter_probs = first[self.letter_ids].tolist()  # read before the answer token is masked below
+        top = torch.topk(first, TOP_K)
+        top20 = [[i, self.tok.decode([i]), p] for i, p in zip(top.indices.tolist(), top.values.tolist())]
+        answer_letter = LETTERS[self.letter_ids.index(ans_ids[0])] if ans_ids[0] in self.letter_ids else None
         first[ans_ids[0]] = -1.0  # mask the answer token to find the best rival
         rival = int(first.argmax())
         return Score(logz=max(logz_raw, LOGP_FLOOR), logz_raw=logz_raw, n_answer_tokens=n,
                      n_context_tokens=n_context, p_first=p_first, p_rival=float(first[rival]),
-                     rival_token=self.tok.decode([rival]))
+                     rival_token=self.tok.decode([rival]), letter_probs=letter_probs,
+                     letter_mass=float(sum(letter_probs)), answer_letter=answer_letter, top20=top20)
 
     def _ids(self, ids):
         return self.torch.tensor([ids], device=self.device)
