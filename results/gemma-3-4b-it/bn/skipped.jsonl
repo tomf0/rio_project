@@ -1,0 +1,6 @@
+{"id": "abstract_algebra/4", "subject": "abstract_algebra", "lang": "bn", "model": "google/gemma-3-4b-it", "step_idx": 8, "n_steps": 16, "reason": "too_few_targets", "n_step_tokens": 2}
+{"id": "college_mathematics/1191", "subject": "college_mathematics", "lang": "bn", "model": "google/gemma-3-4b-it", "step_idx": 9, "n_steps": 15, "reason": "too_few_targets", "n_step_tokens": 2}
+{"id": "formal_logic/2550", "subject": "formal_logic", "lang": "bn", "model": "google/gemma-3-4b-it", "step_idx": 11, "n_steps": 17, "reason": "too_few_targets", "n_step_tokens": 1}
+{"id": "formal_logic/2550", "subject": "formal_logic", "lang": "bn", "model": "google/gemma-3-4b-it", "step_idx": 13, "n_steps": 17, "reason": "too_few_targets", "n_step_tokens": 1}
+{"id": "formal_logic/2550", "subject": "formal_logic", "lang": "bn", "model": "google/gemma-3-4b-it", "step_idx": 15, "n_steps": 17, "reason": "too_few_targets", "n_step_tokens": 1}
+{"id": "formal_logic/2524", "subject": "formal_logic", "lang": "bn", "model": "google/gemma-3-4b-it", "step_idx": 4, "n_steps": 5, "reason": "too_few_targets", "n_step_tokens": 2}

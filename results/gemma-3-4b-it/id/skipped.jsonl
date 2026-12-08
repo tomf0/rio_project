@@ -1,0 +1,2 @@
+{"id": "formal_logic/2524", "subject": "formal_logic", "lang": "id", "model": "google/gemma-3-4b-it", "step_idx": 4, "n_steps": 5, "reason": "too_few_targets", "n_step_tokens": 2}
+{"id": "formal_logic/2462", "subject": "formal_logic", "lang": "id", "model": "google/gemma-3-4b-it", "step_idx": 5, "n_steps": 21, "reason": "too_few_targets", "n_step_tokens": 1}

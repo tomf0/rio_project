@@ -1,0 +1,5 @@
+{"id": "college_mathematics/1112", "subject": "college_mathematics", "lang": "en", "model": "google/gemma-3-4b-it", "step_idx": 0, "n_steps": 6, "reason": "too_few_targets", "n_step_tokens": 2}
+{"id": "formal_logic/2524", "subject": "formal_logic", "lang": "en", "model": "google/gemma-3-4b-it", "step_idx": 4, "n_steps": 5, "reason": "too_few_targets", "n_step_tokens": 2}
+{"id": "high_school_mathematics/4463", "subject": "high_school_mathematics", "lang": "en", "model": "google/gemma-3-4b-it", "step_idx": 4, "n_steps": 17, "reason": "too_few_targets", "n_step_tokens": 1}
+{"id": "high_school_mathematics/4463", "subject": "high_school_mathematics", "lang": "en", "model": "google/gemma-3-4b-it", "step_idx": 7, "n_steps": 17, "reason": "too_few_targets", "n_step_tokens": 1}
+{"id": "high_school_mathematics/4463", "subject": "high_school_mathematics", "lang": "en", "model": "google/gemma-3-4b-it", "step_idx": 10, "n_steps": 17, "reason": "too_few_targets", "n_step_tokens": 1}

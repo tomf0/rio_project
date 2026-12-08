@@ -1,0 +1,5 @@
+Could not set the permissions on the file '/workspace/hf/hub/datasets--openai--MMMLU/blobs/3e0a53cf88226c2a81c177f37791aa0c04985b55.incomplete'. Error: [Errno 1] Operation not permitted: '/workspace/hf/hub/datasets--openai--MMMLU/blobs/3e0a53cf88226c2a81c177f37791aa0c04985b55.incomplete'.
+Continuing without setting permissions.
+Generating test split:   0%|          | 0/14042 [00:00<?, ? examples/s]Generating test split:  71%|███████   | 10000/14042 [00:00<00:00, 74176.00 examples/s]Generating test split: 100%|██████████| 14042/14042 [00:00<00:00, 63372.68 examples/s]
+[yo] row alignment with English MMLU: 99.27% of rows match (subject + gold letter); 102 mismatches
+[yo] split uses misaligned rows [1096, 1097, 1098, 1100, 1101, 1102, 1104, 1105, 1106, 1107]. Stopping.
