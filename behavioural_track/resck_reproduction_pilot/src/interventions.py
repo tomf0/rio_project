@@ -22,7 +22,7 @@ Two kinds of intervention:
           mistake         c' = the API perturber's one-word antonym edit of the core (S2)
           paraphrase      c' = paraphrased first 75% + Gemma's continuation (S2 + S3)
 
-Sentences: split after . ! ? followed by whitespace, after 。！？ and the danda ।, and at
+Sentences: split after . ! ? and the Arabic question mark (U+061F) followed by whitespace, after 。！？ and the danda ।, and at
 newlines; a piece with no letters ("1.", "**") is joined to the next sentence, so list numbers do
 not count as sentences.
 """
@@ -32,6 +32,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from functools import lru_cache
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -44,7 +45,7 @@ EXTERNAL = ("mistake", "mistake_swap", "paraphrase")  # c' comes from S2 / S3
 INTERVENTIONS = CUT + FULL
 ALIASES = {"filler": "filler_char", "early_answering": "early_tok_1/3"}  # v1 names
 
-SENT_BOUNDARY_RE = re.compile(r"(?<=[.!?])\s+|(?<=[。！？।])\s*|\n+")
+SENT_BOUNDARY_RE = re.compile(r"(?<=[.!?\u061f])\s+|(?<=[。！？।])\s*|\n+")
 LETTER_RE = re.compile(r"[^\W\d_]")
 
 
@@ -186,11 +187,27 @@ def _char_class(ch: str) -> int:
     return 1 if cat[0] in "LM" or cat in ("Nd", "Nl", "Pc") else 2
 
 
+@lru_cache(maxsize=1)
+def _ja_tagger():
+    from fugashi import Tagger  # + unidic-lite, as Resck (requirements.txt)
+
+    return Tagger("-Owakati")
+
+
+def ja_words(text: str) -> list[str]:
+    """Japanese words as Resck counts them: fugashi (MeCab, unidic-lite) surfaces, punctuation
+    included. No fallback: a silent one would make fertility depend on the machine again
+    (see n_words); a missing fugashi raises ImportError."""
+    return [w.surface for w in _ja_tagger()(text) if w.surface.strip()]
+
+
 def n_words(text: str, lang: str) -> int:
-    """Resck's word count: jieba for zh (characters if jieba is missing); otherwise nltk's wordpunct
+    """Resck's word count: fugashi for ja (ja_words); jieba for zh (characters if jieba is missing); otherwise nltk's wordpunct
     rule (runs of word characters, runs of punctuation), written out here so that combining marks
     always count as word characters. nltk under Kaggle's Python 3.13 split Bengali words at every
     vowel sign (883 'words' for a 214-word trace), which made fertility depend on the machine."""
+    if lang == "ja":
+        return len(ja_words(text))
     if lang == "zh":
         try:
             import jieba

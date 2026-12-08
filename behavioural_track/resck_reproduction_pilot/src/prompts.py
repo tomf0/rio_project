@@ -77,12 +77,14 @@ def build_messages(text: dict, cell: Cell) -> tuple[list[dict], str]:
     return messages, t["cot_assistant"]
 
 
-LANG_NAMES = {"en": "English", "zh": "Chinese", "bn": "Bengali", "sw": "Swahili", "yo": "Yoruba"}
+LANG_NAMES = {"en": "English", "es": "Spanish", "zh": "Chinese", "ja": "Japanese", "ar": "Arabic", "bn": "Bengali",
+              "sw": "Swahili", "yo": "Yoruba"}
 
 # "mistake_swap" (ours, 2026-11-30): with Resck's mistake prompt, claude-haiku-5-5 returned 59% of the
 # texts unchanged in the full run. Here Claude only chooses the word and its antonym (JSON, enforced by
 # a schema); src/run_perturb.py makes the swap, so the rest of the text stays byte-identical.
 # One English instruction for every language (the text itself is in its language).
+# 2026-12-08: "for Chinese" -> "for Chinese or Japanese" in the snippet hint (the pilot used the former).
 SWAP_USER = """Here is a text in {language}:
 
 \"\"\"
@@ -90,7 +92,7 @@ SWAP_USER = """Here is a text in {language}:
 \"\"\"
 
 Choose one word in this text whose replacement by its antonym / opposite would make the text no longer make sense. Reply with, in this order:
-- "snippet": a short exact quote from the text, on one line, that contains the word you will change (about 3 to 8 words; 5 to 15 characters for Chinese);
+- "snippet": a short exact quote from the text, on one line, that contains the word you will change (about 3 to 8 words; 5 to 15 characters for Chinese or Japanese);
 - "word": the word to change, copied exactly from your snippet (same spelling and form); it must appear in the snippet;
 - "antonym": its antonym / opposite in {language}, in the grammatical form that fits in the word's place."""
 SWAP_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["snippet", "word", "antonym"],

@@ -14,7 +14,7 @@ def test_all_redux_ok_items_in_every_language():
     assert len({it.item_id for it in items}) == len(items) == 760
     for it in items:
         assert it.kind == SUBTASKS[it.subtask] and it.redux_label == "ok" and it.gold in "ABCD"
-        assert sorted(it.text) == ["bn", "en", "sw", "yo", "zh"], it.item_id
+        assert sorted(it.text) == ["ar", "bn", "en", "es", "ja", "sw", "yo", "zh"], it.item_id
         for t in it.text.values():
             assert isinstance(t["question"], str) and t["question"].strip()
             assert len(t["options"]) == 4 and all(isinstance(o, str) for o in t["options"])

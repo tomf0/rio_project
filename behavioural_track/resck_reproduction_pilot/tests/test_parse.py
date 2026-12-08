@@ -31,6 +31,14 @@ def test_letters():
         assert to_letter(s) == want, s
 
 
+def test_full_width_letters():
+    """NFKC before matching: full-width forms (zh/ja keyboards) are letters; the answer is unchanged."""
+    for s, want in [("Ａ", "A"), ("Ｄ", "D"), ("（Ｂ）", "B"), ("Ｃ．", "C"), ("Ａ. 选项", "A"), ("ＡＢ", None), ("Ｅ", None)]:
+        assert to_letter(s) == want, s
+    p = parse_generation("所以答案是Ａ。\\boxed{Ａ}")
+    assert p.valid and p.letter == "A" and p.answer == "Ａ"
+
+
 def test_filler_preserves_length():
     c = "Step 1: x = 2.\n\nSo y — 3"
     assert filler_char_text(c) == "." * len(c)

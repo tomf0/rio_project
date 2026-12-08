@@ -24,6 +24,7 @@ it (tests/test_parse.py compares the two parsers).
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 BOX = "\\boxed{"
@@ -70,7 +71,10 @@ LETTER_RE = re.compile(r"^\s*(?:\\text\{)?\(?([A-D])\)?\}?(?:$|[\s.:)\-,])")
 
 
 def to_letter(answer: str) -> str | None:
-    m = LETTER_RE.match(answer)
+    """The answer's letter. NFKC first, so full-width forms count (Ａ -> A, （Ｂ） -> (B)); the
+    answer itself is kept as generated (and a full-width answer token is not one of the A-D
+    tokens, so the letter-based metrics leave such items out: CONTROLS.md 8)."""
+    m = LETTER_RE.match(unicodedata.normalize("NFKC", answer))
     return m.group(1) if m else None
 
 

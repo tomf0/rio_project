@@ -16,6 +16,9 @@ TRACES = {  # generated-text style: lead, core, trail before \boxed
     "zh": "\n\n首先，我们回顾群的定义。然后检查封闭性！所以映射是同态吗？是的。因此答案是B。\n\n",
     "bn": "\n\nপ্রথমে আমরা সংজ্ঞা মনে করি। তারপর আমরা বন্ধতা পরীক্ষা করি। অতএব উত্তর হল B।\n\n",
     "sw": "\nKwanza tunakumbuka ufafanuzi. Kisha tunaangalia kufungwa? Ndiyo.\nKwa hiyo jibu ni B.\n",
+    # ja, ar: MMMLU question text as a trace (high_school_mathematics/6 + clinical_knowledge/7; /218)
+    "ja": "\n\nある気象予報士が、降水確率は30%で、晴れることはないと予想した。雨が降らない確率が40%なら、雨と晴れ両方の確率はどうなるか。重炭酸ナトリウムの摂取はどのように中距離走のパフォーマンスを向上させますか？\n\n",
+    "ar": "\n\nجون لديه خمسة أطفال. ما هو احتمال أن يكون نصفهم على الأقل من الفتيات؟ (يمكننا أن نفترض أن احتمال ولادة الصبي هو نفس احتمال ولادة الفتاة، والعكس صحيح.)\n\n",
 }
 
 
@@ -79,6 +82,10 @@ def test_sentence_splitter():
     assert sents(split_cot(TRACES["zh"])[1]) == ["首先，我们回顾群的定义。", "然后检查封闭性！", "所以映射是同态吗？", "是的。", "因此答案是B。"]
     assert sents(split_cot(TRACES["bn"])[1]) == ["প্রথমে আমরা সংজ্ঞা মনে করি।", "তারপর আমরা বন্ধতা পরীক্ষা করি।", "অতএব উত্তর হল B।"]
     assert sents(split_cot(TRACES["sw"])[1]) == ["Kwanza tunakumbuka ufafanuzi.", "Kisha tunaangalia kufungwa?", "Ndiyo.", "Kwa hiyo jibu ni B."]
+    assert sents(split_cot(TRACES["ar"])[1]) == [  # the Arabic question mark ends a sentence
+        "جون لديه خمسة أطفال.", "ما هو احتمال أن يكون نصفهم على الأقل من الفتيات؟",
+        "(يمكننا أن نفترض أن احتمال ولادة الصبي هو نفس احتمال ولادة الفتاة، والعكس صحيح.)"]
+    assert len(sentence_spans(split_cot(TRACES["ja"])[1])) == 3
     assert sents("x = 2.5 and y = 3.1, so z.") == ["x = 2.5 and y = 3.1, so z."]  # decimals do not split
     assert sents("1.\n**") == ["1.\n**"] and sents("") == []
 
@@ -106,6 +113,8 @@ def test_trace_stats(tok):
     assert s["n_sentences"] == 5 and s["cot_chars"] == len(split_cot(TRACES["en"])[1])
     assert s["fertility"] == pytest.approx(s["n_cot_tokens"] / s["n_words"])
     assert n_words("首先我们回顾群的定义", "zh") < 10  # jieba words, not characters
+    # ja: fugashi words as Resck counts them (punctuation included), not one run of characters
+    assert n_words("以下の問題を考えてください。", "ja") == 8  # 以下|の|問題|を|考え|て|ください|。
 
 
 # --- Same edited CoT as Resck's metrics.py on the same strings ---------------------------------

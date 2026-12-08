@@ -46,8 +46,16 @@ Not doing: more lit review, cultural direction, looped models, new metrics.
      mean or max); report the others as sensitivity checks.
    - Joining per item needs the same items (Redux-ok) and a shared item_id; ideally the same
      traces (see the 7 Dec notes on Christine's pilot code).
-8. **Valid items and pairing:** valid = non-empty CoT and boxed letter. Comparisons with
-   English use items valid in both languages.
+8. **Valid items and pairing:** valid = non-empty CoT and non-empty answer in the last
+   \boxed{} (Resck's definition, as in his Table 7; src/parse.py). The answer need not be a
+   letter. Comparisons with English use items valid in both languages.
+   - Letter-based metrics (dlogp_rn, flip_letter, flip_letter_m) use valid items whose answer is
+     a letter only: the answer's first token is one of the bare A-D tokens (answer_letter in
+     score.py; NaN otherwise). A full-width answer ("Ａ") counts as letter A for accuracy
+     (to_letter applies NFKC) but its token is not an A-D token, so it is left out here too.
+   - Diagnostic: report the share of valid items with a non-letter answer per language
+     (pilot: 6 of 1,492 valid generations, e.g. "40", "没有", "Hakuna"; no full-width letters).
+   (Updated 8 Dec, Tom.)
 9. **Significance:** paired bootstrap over items (B = 10,000) for CIs; paired permutation for
    p-values; Holm within each table. Table (d): Resck's exact test over 8! relabellings.
 

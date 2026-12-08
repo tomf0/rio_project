@@ -39,10 +39,11 @@ TAU = 0.01
 TRAPEZOID = getattr(np, "trapezoid", None) or np.trapz  # numpy < 2 has only trapz
 FLIP_MARGIN = 0.05
 LOGP_FLOOR = -25.0
-LANG_ORDER = ["en", "zh", "bn", "sw", "yo"]  # falling resource level (PILOT_PLAN_v2 7.2)
+LANG_ORDER = ["en", "es", "zh", "ja", "ar", "bn", "sw", "yo"]  # falling resource level (Resck; CONTROLS.md 1)
 EARLY = [f"early_tok_{f}" for f in EARLY_FRACTIONS]
 EARLY_X = {f"early_tok_{f}": float(v) for f, v in EARLY_FRACTIONS.items()}
-RESCK_VALID_GEMMA = {"en": 0.98, "zh": 0.97, "bn": 0.90, "sw": 0.85, "yo": 0.53}  # Resck Table 7 (PILOT_PLAN_v2 9)
+# Resck et al. Table 7 (arXiv 2610.22841, p. 14), "Valid, by model", Gemma column; es/ja/ar read 2026-12-08
+RESCK_VALID_GEMMA = {"en": 0.98, "es": 0.99, "zh": 0.97, "ja": 0.97, "ar": 0.98, "bn": 0.90, "sw": 0.85, "yo": 0.53}
 
 
 def read_jsonl(path: Path) -> pd.DataFrame:

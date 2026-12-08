@@ -38,7 +38,7 @@ def function(module: str, name: str):
 def notebook_functions(*names: str) -> dict:
     """Top-level functions (and simple assignments they need, e.g. PUNCT) from the code cells of
     their notebooks/reliance_hypothesis.ipynb, compiled on their own. Imports they rely on are
-    provided here: re, sys, difflib, unicodedata, Levenshtein, jieba (if installed)."""
+    provided here: re, sys, difflib, unicodedata, Levenshtein, jieba and fugashi (if installed)."""
     import difflib
     import json
     import sys
@@ -50,9 +50,15 @@ def notebook_functions(*names: str) -> dict:
         import jieba
     except ImportError:
         jieba = None
+    try:  # their notebook segments Japanese with fugashi (MeCab, unidic-lite), as their metrics.py
+        from fugashi import Tagger
+
+        tag = Tagger("-Owakati")
+    except ImportError:
+        tag = None
     nb = json.loads((RESCK_DIR / "notebooks/reliance_hypothesis.ipynb").read_text(encoding="utf-8"))
     ns = {"re": re, "sys": sys, "difflib": difflib, "unicodedata": unicodedata, "Levenshtein": Levenshtein,
-          "jieba": jieba, "_tag": None}
+          "jieba": jieba, "_tag": tag}
     wanted = set(names)
     for cell in nb["cells"]:
         if cell["cell_type"] != "code":

@@ -29,6 +29,20 @@ untranslated English term has at least as many letters as the Han characters, e.
 "基因掺杂(gene doping)这个词是指"; yo misses are mostly short options with English terms.
 Caveat for cross-language comparison: shares are weighted by letters, and one Han character
 carries about as much as a whole English word, so English terms weigh more in zh traces.
+
+2026-12-08 adds es, ja, ar (CONTROLS.md: Resck's eight languages), again without widening lingua:
+  - ja by SCRIPT, checked before zh: a segment with ANY kana whose Han + kana make up most of its
+    letters is ja. Han with no kana stays zh, so a Japanese segment written only in kanji counts
+    as zh (validate() reports how often Japanese item segments have no kana). Chinese text has no
+    kana, so zh labels cannot change.
+  - ar by SCRIPT (Arabic Unicode blocks), as bn.
+  - es goes to lingua with (en, es).
+  - Segments also split after the Arabic question mark and semicolon (U+061F, U+061B).
+  - A segment counts if it has >= 12 letters OR >= 4 Han + kana characters.
+  - Digit runs stop at CJK characters (MATH_RE), so zh/ja sentences with numbers are kept.
+Result 2026-12-08 on all 760 items: en 98.9%, es 98.4%, zh 96.4%, ja 92.7%, ar 99.7%, bn 98.8%,
+sw 94.3%, yo 95.3%. 6.1% of ja segments have no kana; the ja segments labelled zh are almost all
+answer options written only in kanji (e.g. medical terms), rarely question text.
 """
 
 from __future__ import annotations
@@ -39,13 +53,22 @@ from functools import lru_cache
 from lingua import IsoCode639_1, Language, LanguageDetectorBuilder
 
 CANDIDATES = ("en", "sw")  # lingua's set for Latin-script segments (default)
-LATIN_CANDIDATES = {"yo": ("en", "yo")}  # targets that need a different Latin-script set
-SCRIPTS = {"zh": re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"), "bn": re.compile(r"[\u0980-\u09ff]")}
-SPLIT_RE = re.compile(r"(?<=[.!?;:])\s+|(?<=[。！？；：।])\s*|\n+")
+LATIN_CANDIDATES = {"yo": ("en", "yo"), "es": ("en", "es")}  # targets that need a different Latin-script set
+SCRIPTS = {"zh": re.compile(r"[㐀-䶿一-鿿豈-﫿]"), "bn": re.compile(r"[ঀ-৿]"),
+           "ar": re.compile(r"[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]")}
+HAN = SCRIPTS["zh"]
+KANA = re.compile(r"[぀-ゟ゠-ヿㇰ-ㇿｦ-ﾟ]")  # hiragana, katakana (+ half-width)
+SPLIT_RE = re.compile(r"(?<=[.!?;:؟؛])\s+|(?<=[。！？；：।])\s*|\n+")
 LETTER_RE = re.compile(r"[^\W\d_]")
 # Maths carries no language: display/inline LaTeX, LaTeX commands, any token with a digit,
 # and operator characters. Replaced by spaces before labelling.
-MATH_RE = re.compile(r"\$\$.*?\$\$|\$[^$]*\$|\\\(.*?\\\)|\\\[.*?\\\]|\\[a-zA-Z]+|\S*\d\S*|[_^{}=+*/<>|]", re.S)
+# "Any token with a digit" = a run of non-space characters containing a digit, but the run stops at
+# CJK characters (kana, Han, CJK punctuation and full-width forms): zh and ja put no spaces between
+# words, so the old rule (\S*\d\S*) deleted whole sentences such as "…降水確率は30%で…" (fixed
+# 2026-12-08; identical for the other languages; pilot zh traces: compliance 98.0% -> 98.5%).
+CJK = r"　-〿぀-ヿㇰ-ㇿ㐀-䶿一-鿿豈-﫿＀-ﾟ"
+MATH_RE = re.compile(r"\$\$.*?\$\$|\$[^$]*\$|\\\(.*?\\\)|\\\[.*?\\\]|\\[a-zA-Z]+|"
+                     r"[^\s" + CJK + r"]*\d[^\s" + CJK + r"]*|[_^{}=+*/<>|]", re.S)
 MIN_LETTERS = 12  # after stripping maths
 MIN_HAN = 4  # a Han character is about a word: 12 of them would drop most Chinese sentences
 COMPLY_THRESHOLD = 0.5
@@ -64,14 +87,17 @@ def _segments(text: str) -> list[tuple[int, int, str]]:
         start = text.find(piece, pos)
         pos = start + len(piece)
         clean = MATH_RE.sub(" ", piece).strip()
-        if len(LETTER_RE.findall(clean)) >= MIN_LETTERS or len(SCRIPTS["zh"].findall(clean)) >= MIN_HAN:
+        if len(LETTER_RE.findall(clean)) >= MIN_LETTERS or len(HAN.findall(clean)) + len(KANA.findall(clean)) >= MIN_HAN:
             out.append((start, pos, clean))
     return out
 
 
 def _label(seg: str, candidates: tuple[str, ...]) -> str:
-    """Script first (zh, bn), then lingua over `candidates` for everything else."""
+    """Script first (ja, then zh, bn, ar), then lingua over `candidates` for everything else."""
     n_letters = len(LETTER_RE.findall(seg))
+    n_kana = len(KANA.findall(seg))
+    if n_kana and (len(HAN.findall(seg)) + n_kana) * 2 > n_letters:
+        return "ja"
     for code, script in SCRIPTS.items():
         if len(script.findall(seg)) * 2 > n_letters:
             return code
@@ -111,18 +137,23 @@ def language_profile(text: str, target: str, candidates: tuple[str, ...] | None 
     }
 
 
-def validate(items, langs=("en", "zh", "bn", "sw", "yo")) -> dict:
-    """Share of item sentences (question + options, as segmented above) labelled as their language."""
+def validate(items, langs=("en", "es", "zh", "ja", "ar", "bn", "sw", "yo")) -> dict:
+    """Share of item sentences (question + options, as segmented above) labelled as their language.
+    For ja also the share of segments with no kana (these can only be labelled zh or by lingua)."""
     out = {}
     for lang in langs:
-        labels = []
+        labels, no_kana = [], 0
         for it in items:
             t = it.text[lang]
             text = "\n".join([t["question"]] + t["options"])
             cands = LATIN_CANDIDATES.get(lang, CANDIDATES)
-            labels += [_label(seg, cands) for _, _, seg in _segments(text)]
+            segs = [seg for _, _, seg in _segments(text)]
+            labels += [_label(seg, cands) for seg in segs]
+            no_kana += sum(1 for seg in segs if not KANA.search(seg))
         counts = {k: labels.count(k) for k in sorted(set(labels))}
         out[lang] = {"n": len(labels), "correct": labels.count(lang) / max(len(labels), 1), "labels": counts}
+        if lang == "ja":
+            out[lang]["no_kana"] = no_kana / max(len(labels), 1)
     return out
 
 
@@ -130,4 +161,5 @@ if __name__ == "__main__":
     from .data import load_items
 
     for lang, r in validate(load_items()).items():
-        print(f"{lang}: {r['correct']:.1%} of {r['n']} item sentences labelled {lang}   {r['labels']}")
+        extra = f"   no kana: {r['no_kana']:.1%}" if "no_kana" in r else ""
+        print(f"{lang}: {r['correct']:.1%} of {r['n']} item sentences labelled {lang}   {r['labels']}{extra}")

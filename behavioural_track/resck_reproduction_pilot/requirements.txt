@@ -1,0 +1,29 @@
+# Resck reproduction pilot: packages the code imports (pip install -r requirements.txt on the pod).
+# Written 2026-12-08 from the imports in src/, analysis/ and tests/, plus the Kaggle notebook's
+# install line. Unpinned: vllm brings its own torch and transformers; check versions in the
+# phase B smoke test. Mac versions at the time: transformers 5.22.1, torch 2.15.0.
+
+# generation (S1, S3) and scoring (S4)
+vllm
+transformers
+torch
+
+# data, perturber, analysis
+huggingface_hub
+pandas
+pyarrow
+numpy
+matplotlib
+pyyaml
+anthropic
+Levenshtein
+
+# language ID and word counts (fertility)
+lingua-language-detector
+nltk
+jieba        # zh words (Resck)
+fugashi      # ja words (Resck), with the dictionary below
+unidic-lite
+
+# tests
+pytest

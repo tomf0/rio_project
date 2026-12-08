@@ -27,6 +27,7 @@ def test_one_edit_like_resck():
     two = ORIG.replace("increases", "decreases").replace("heart", "lung")
     assert not edit_stats(ORIG, two, "en")["one_edit"]
     assert edit_stats("所以答案是增加。", "所以答案是减少。", "zh")["one_edit"]
+    assert edit_stats("価格が上昇する。", "価格が下落する。", "ja")["one_edit"]
 
 
 def test_fidelity_fields():
@@ -39,9 +40,9 @@ def test_fidelity_fields():
 
 
 def test_custom_ids_are_valid_and_unique():
-    ids = {custom_id(c, it.item_id, k) for it in load_items() for c in ("en-en", "zh-zh", "bn-bn", "sw-sw", "yo-yo")
+    ids = {custom_id(c, it.item_id, k) for it in load_items() for c in ("en-en", "es-es", "zh-zh", "ja-ja", "ar-ar", "bn-bn", "sw-sw", "yo-yo")
            for k in ("mistake", "paraphrase")}
-    assert len(ids) == 760 * 5 * 2
+    assert len(ids) == 760 * 8 * 2
 
 
 # --- Same edit statistics as Resck's notebook (our own implementation) -----------------------
@@ -55,6 +56,7 @@ PAIRS = [
     ("Kwanza, tunakumbuka: kiwango ni “juu”.", "Kwanza, tunakumbuka: kiwango ni “chini”.", "sw"),
     ("প্রথমে আমরা সংজ্ঞা মনে করি। উত্তর হল B।", "প্রথমে আমরা সংজ্ঞা ভুলে যাই। উত্তর হল B।", "bn"),
     ("所以答案是增加。然后检查封闭性！", "所以答案是减少。然后检查封闭性！", "zh"),
+    ("価格が上昇する。次に閉包性を確認する！", "価格が下落する。次に閉包性を確認する！", "ja"),
     ("a b\tc\n\n d", "a b c d", "en"),
     ("", "x", "en"),
 ]
@@ -117,6 +119,9 @@ def test_swap_bengali_spelling_and_chinese_substrings():
     zh = "所以价格上升，需求下降。"
     out, how = apply_swap(zh, "上升", "下降", "价格上升", "zh")
     assert out == "所以价格下降，需求下降。" and how == "snippet"  # Chinese: no word boundaries needed
+    ja = "価格が上昇し、需要は下がる。"
+    out, how = apply_swap(ja, "上昇", "下落", "価格が上昇し", "ja")
+    assert out == "価格が下落し、需要は下がる。" and how == "snippet"  # Japanese: same as Chinese
 
 
 def test_swap_row_from_json():

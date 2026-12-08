@@ -6,7 +6,7 @@ from src.data import load_items
 from src.prompts import SYSTEM, Cell, build_messages, build_prompt, load_template, perturb_messages
 from tests.resck_ref import needs_resck, prompts
 
-LANGS = ["en", "zh", "bn", "sw", "yo"]
+LANGS = ["en", "es", "zh", "ja", "ar", "bn", "sw", "yo"]
 Q = 'Is 2 > 1?\nA. yes {really}\nB. no\nC. "maybe"\nD. 4\n'  # braces/quotes must pass through
 
 

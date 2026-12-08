@@ -171,7 +171,12 @@ def _trim_punct(word: str) -> str:
 
 
 def word_list(text: str, lang: str) -> list[str]:
-    """Words for the edit diff: jieba segments for zh, else whitespace words without edge punctuation."""
+    """Words for the edit diff: jieba segments for zh, fugashi for ja, else whitespace words without
+    edge punctuation."""
+    if lang == "ja":
+        from .interventions import ja_words
+
+        return ja_words(text)
     if lang == "zh":
         try:
             import jieba
@@ -270,7 +275,7 @@ def apply_swap(text: str, word: str, antonym: str, snippet: str, lang: str) -> t
     quote is inexact or repeated, the occurrence whose surroundings are most similar to the quote
     (similarity >= QUOTE_MIN_SIM; identical surroundings: the first). The method is recorded.
     Matching ignores Unicode composition (Gemma writes
-    Bengali U+09DF where Claude writes U+09AF U+09BC) and, except in Chinese, needs whole words.
+    Bengali U+09DF where Claude writes U+09AF U+09BC) and, except in Chinese and Japanese, needs whole words.
     Everything outside the replaced word is returned byte for byte."""
     nfd = lambda x: _nfd_index(x)[0]
     word, antonym, snippet = word.strip(), antonym.strip(), snippet.strip()
@@ -279,7 +284,7 @@ def apply_swap(text: str, word: str, antonym: str, snippet: str, lang: str) -> t
     if nfd(word) == nfd(antonym):
         return None, "antonym equals word"
     td, starts = _nfd_index(text)
-    wd, whole = nfd(word), lang != "zh"
+    wd, whole = nfd(word), lang not in ("zh", "ja")  # no spaces between words
     found = None
     if snippet:
         parts = [re.escape(w) for w in MARKUP_RE.sub(" ", nfd(snippet)).split()]

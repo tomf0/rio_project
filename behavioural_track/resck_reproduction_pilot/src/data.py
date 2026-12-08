@@ -55,6 +55,10 @@ MMMLU_FILES = {  # names checked against the openai/MMMLU repo, 2026-11-29
     "zh": "test/mmlu_ZH-CN.csv",
     "bn": "test/mmlu_BN-BD.csv",
     "yo": "test/mmlu_YO-NG.csv",  # optional language (PILOT_PLAN_v2 3.1)
+    # added 2026-12-08 (CONTROLS.md: Resck's eight languages); the same files as Resck's data.py
+    "es": "test/mmlu_ES-LA.csv",  # Latin American Spanish: the only Spanish file in MMMLU
+    "ja": "test/mmlu_JA-JP.csv",
+    "ar": "test/mmlu_AR-XY.csv",
 }
 
 N_PER_SUBTASK = None  # None = every Redux-ok item; v1 used 50
