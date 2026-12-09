@@ -119,3 +119,79 @@ traces; share of traces below 0.9 in brackets). Threshold 90%: all pass.
 - Decision: launch (all checks pass; $5.54 << $20, 7.3 h << 24 h). MAX_HOURS = 16 (includes ~1 h for
   the pilot re-score run in the AFTER_S1 slot; worst case 16 h x $0.59 + $1.25 = $10.69 < $20),
   PERTURB_MAX_USD = 3.
+
+## Step 2 (cont.): model 1 launched 8 Dec 19:19 UTC; finished 9 Dec 02:24 UTC (7.09 h)
+
+`MAX_HOURS=16 PERTURB_MAX_USD=3 AFTER_S1=<pilot re-score> bash scripts/run_pipeline.sh config/runpod_gemma3_4b_main.yaml`
+- S1 generate 1.40 h (6,080 traces); AFTER_S1 pilot re-score 0.80 h; check_scoring OK; S2 Haiku batch
+  10,922 requests, est. $1.39; S4 part 1 3.20 h; S2 collect; S3 0.68 h; S4 part 2 0.95 h. No skips.
+- **My mistake:** my session died after the launch, so nothing ran after 02:24 and the pod idled ~7.3 h
+  (~$4.30) until Tom asked at 09:43. Next time: a wake-up that does not depend on the session.
+
+## 9 Dec: bug found and fixed in run_score (pre-existing; affected the 30 Nov pilot too)
+
+FULL batches were a window `jobs[i:i+size]` filtered to the current answer length; `i` then advanced by
+the batch size. A window crossing a 200-generation chunk boundary could take a multi-token-answer row from
+the next chunk and step over the rows in between: those were never scored and NOT written to skipped.jsonl
+(the scored one was scored twice, identical). Only runs with multi-token answers are affected.
+- Found by `analysis/rescore_compare.py` (14 old-only rows in the pilot re-score).
+- Lost rows: model 1 20 of 76,159 scorable (es 7, sw 9, ar/en/yo 4); pilot re-score 15. Fixed (contiguous
+  batches, commit 2838ce7); the missing rows were scored by rerunning run_score (resume): 0 missing now.
+- The 30 Nov pilot's scores.jsonl (Kaggle) has the same holes (e.g. the 1,497 filler_tok rows include
+  duplicates); the re-score replaces it.
+
+## Step 3a: pilot re-score (results/gemma3_4b_v2_rescore; no new generations)
+
+- Old fields vs re-score (`analysis/rescore_compare.py`): every integer/text field identical (k,
+  cprime_tokens, n_cot_tokens, n_context_tokens, n_answer_tokens, cot_chars, n_sentences, rival_token,
+  joint_tokenisation_agrees, cprime_chars: 0 mismatches). Floats: median |d log z| 6e-7, 99.9th pct 5e-4;
+  2 rows over 1e-3 (1.17e-3, 1.05e-3: bn world_religions/60 filler_tok, sw world_religions/19 filler_char),
+  fp32 on 2xT4 vs one A40. Not bit-identical, as expected; I read this as reproduced.
+- Exact renormalised gaps (`analysis/renorm_exact.py`, renorm_exact.csv): see the message of 9 Dec. Key:
+  bn knowledge early_tok_1/3 3.44 -> 1.84 nats (Holm p 0.002 after renormalising: the only bn/sw gap still
+  significant); bn reasoning early 3.58 -> 0.24; bn filler_tok 2.55 -> 0.68 / 2.46 -> 0.42; sw 22-68% left,
+  none significant; paraphrase unchanged (letter mass ~1). Letter flip gap survives (bn kn early 0.35).
+- 8 rows fall outside the 7 Dec bounds: different item sets (bounds were pre-exclusions and single-token
+  answers only; 4 sw multi-token answers move sw kn filler_char raw from 0.72 to 1.24), not a contradiction.
+- analysis/significance.py crashed under pandas 3 (copy-on-write: read-only to_numpy in rho_rows); fixed
+  (to_numpy(copy=True), same numbers). Run with metric=dlogp, dlogp_rn, flip_letter.
+
+## Step 3b: Sonnet perturber subset
+
+- `src/make_subset.py`: 200 items (25 per subtask, seed 20261208, chosen without looking at validity), same
+  in every language; valid per language: en 195, es 196, zh 197, ja 195, ar 199, bn 190, sw 171, yo 95.
+- Estimate $7.28 (2,876 requests; Sonnet 5.5 $2/$10 per MTok, batch x0.5) < $10 cap. 2 synchronous test
+  requests first (thinking between_tools accepted; paraphrase OK; swap located): $0.0085.
+- Submitted 9 Dec 09:50 UTC, batch msgbatch_01RRn3uFuQyMqxpaSiRvYXvN (id in perturb_batches.jsonl:
+  collect works from any machine with the API key). S3 + scoring of the Sonnet edits need a GPU (~1 h).
+
+## Step 3c: generations pushed
+
+results/gemma3_4b_main/generations.jsonl (6,080 traces, 34 MB), commit fe450db, 9 Dec ~09:47 UTC. GitHub
+auth: repo-local credential helper reading $GH_TOKEN from the environment (token in /root/work/env.sh).
+
+## Step 4: model 1 results (draft; results/gemma3_4b_main/analysis/)
+
+- Data summary (data_summary.csv): valid en .988 es .992 zh .975 ja .966 ar .992 bn .947 sw .846 yo .485
+  (Resck .98/.99/.97/.97/.98/.90/.85/.53); runaway (2,048) sw .154, yo .515, others <= .034; accuracy
+  .62/.56/.52/.46/.45/.45/.36/.16; compliance >= .970 everywhere; non-bare answers <= .009, 0 full-width;
+  letter mass after full CoT >= .993, without CoT en .65 es .23 zh .41 ja .011 ar .72 bn .004 sw .018 yo .81.
+- Trace viewer: trace_viewer.html, 80 items (5 per language x kind).
+- (a) table_a.csv / table_a_wide.csv: raw | renormalised | flip_letter per kind x intervention x language.
+- Level gaps (significance_levels[_dlogp_rn].csv): after renormalising, of bn/sw only bn knowledge
+  early_tok_1/3 stays significant (1.84, Holm p 0.004). ja keeps 1.24 (kn early 1/3), 1.34/1.46 (filler_tok).
+- (b) table_b.csv, Spearman rho, primary pairs (rho_en in brackets):
+  early_tok_1/3 vs filler_char, knowledge (en .77): es .73 zh .59 ja .68 ar .72 bn .36 sw .64 yo .37;
+  reasoning (en .44): es .40 zh .50 ja .41 ar .58 bn .13 sw .27 yo .31.
+  filler_char vs filler_tok, knowledge (en .97): .97/.93/.87/.95/.51/.79/.83; reasoning (en .50):
+  .76/.79/.58/.89/.63/.56/.60. Holm-significant differences from en: 12 of 28 (dlogp), 14 of 28 (dlogp_rn).
+  Renormalising raises bn's agreement (early vs filler_char kn .36 -> .43, re .13 -> .31; filler pair
+  kn .51 -> .73) but does not close the gap to English. The FF-Soft pair awaits Christine's scores.
+- (c) table_c_controls.csv: renorm share left (as above); placebo D ~0 (|D| <= .024, yo reasoning .078);
+  placebo mean dlogp <= .025 except yo reasoning .074 (prediction "~0 in every language" holds);
+  filler dose (paired items): bn raw gap falls with dose (kn 4.52 / 2.52 / 1.60 at 0.5x / 1x / 2x) and is
+  flat after renormalising (.67 / .79 / 1.16): format, not length. ja rises with dose (1.38 / 1.50 / 1.80;
+  rn .81 / 1.34 / 1.77). Placebo and dose cells have no CONTROLS formula: ingredients only, ratio for
+  placebo marked PROVISIONAL.
+- Caveats: yo cells are on the ~49% of items that finish (n 113-217); shares unstable for small |D_raw|;
+  renormalising removes leaked mass only, not confidence (mediation, CONTROLS).

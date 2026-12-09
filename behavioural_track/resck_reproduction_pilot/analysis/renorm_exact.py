@@ -1,6 +1,10 @@
 """Exact A-D renormalised gaps to English from a re-scored run, next to the 7 Dec bounds (Ej's question).
 
-    python -m analysis.renorm_exact results/<rescored run> results/<run with renorm_bounds.csv>
+    python -m analysis.renorm_exact results/<run> [results/<run with renorm_bounds.csv>]
+
+Languages: every non-English language in the run. The 7 Dec bounds (renorm_bounds.csv) are computed on the
+30 Nov pilot traces: they bound the pilot re-score; for another run they are only a reference (other traces,
+other items), and within_bounds is then not a check.
 
 Per language x kind x intervention, paired by item (items valid in both languages; letter-based forms
 also need a letter answer in both):
@@ -17,20 +21,22 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from analysis.common import load, metrics
+from analysis.common import lang_sort, load, metrics
 
 IVS = ["early_tok_0", "early_tok_1/3", "filler_char", "filler_tok", "paraphrase", "mistake_swap"]
 
 
-def main(new_dir, bounds_dir):
+def main(new_dir, bounds_dir=None):
     m = metrics(load([new_dir])["scores"])
-    bounds = pd.read_csv(Path(bounds_dir) / "analysis" / "renorm_bounds.csv")
+    bp = Path(bounds_dir) / "analysis" / "renorm_bounds.csv" if bounds_dir else None
+    bounds = pd.read_csv(bp) if bp and bp.exists() else pd.DataFrame(columns=["lang", "kind", "intervention", "D_min", "D_max"])
+    langs = [l for l in lang_sort(m.lang) if l != "en"]
     rows = []
     for kind in ["knowledge", "reasoning"]:
         for iv in IVS:
             s = m[(m.kind == kind) & (m.intervention == iv)]
             w = {c: s.pivot_table(index="item_id", columns="lang", values=c) for c in ["dlogp", "dlogp_rn", "flip", "flip_letter"]}
-            for lang in ["zh", "bn", "sw"]:
+            for lang in langs:
                 if lang not in w["dlogp"]:
                     continue
                 pair = lambda c: w[c][[lang, "en"]] if lang in w[c] else pd.DataFrame(columns=[lang, "en"])
