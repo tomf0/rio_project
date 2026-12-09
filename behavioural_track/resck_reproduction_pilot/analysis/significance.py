@@ -59,8 +59,8 @@ def perm_p(obs: float, null: np.ndarray) -> float:
 
 def rho_rows(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Spearman rho for each row of x and y (2-D, same shape), average ranks for ties."""
-    rx = pd.DataFrame(x).rank(axis=1, method="average").to_numpy()
-    ry = pd.DataFrame(y).rank(axis=1, method="average").to_numpy()
+    rx = pd.DataFrame(x).rank(axis=1, method="average").to_numpy(copy=True)  # writable under pandas 3 copy-on-write
+    ry = pd.DataFrame(y).rank(axis=1, method="average").to_numpy(copy=True)  # writable under pandas 3 copy-on-write
     rx -= rx.mean(1, keepdims=True)
     ry -= ry.mean(1, keepdims=True)
     den = np.sqrt((rx ** 2).sum(1) * (ry ** 2).sum(1))
