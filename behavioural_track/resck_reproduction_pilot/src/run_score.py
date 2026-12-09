@@ -208,7 +208,13 @@ def main(cfg: RunConfig) -> None:
                 break
             width, n_ans = jobs[i][0], jobs[i][1]
             size = max(1, budget // width)
-            batch = [j for j in jobs[i : i + size] if j[1] == n_ans]
+            # contiguous run of jobs with this answer length (a filter over the window would score a later
+            # chunk's row early and step over the rows in between: they were silently never scored, 9 Dec)
+            batch = []
+            for j in jobs[i : i + size]:
+                if j[1] != n_ans:
+                    break
+                batch.append(j)
             try:
                 scores = scorer.batch([j[6] for j in batch], [j[4].ans_ids for j in batch])
             except Exception as e:  # CUDA OOM: halve the budget and retry this batch; alone: skip the row
