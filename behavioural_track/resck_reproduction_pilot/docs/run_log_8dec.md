@@ -230,3 +230,60 @@ auth: repo-local credential helper reading $GH_TOKEN from the environment (token
   placebo marked PROVISIONAL.
 - Caveats: yo cells are on the ~49% of items that finish (n 113-217); shares unstable for small |D_raw|;
   renormalising removes leaked mass only, not confidence (mediation, CONTROLS).
+
+## 9 Dec (afternoon, CPU only): exclusions, pilot refusal scan, borderline cells, letter bias
+
+**Paraphrase exclusions, model 1.** Added 5 to `results/gemma3_4b_main/perturb_exclude.jsonl` (now 72; new rows
+carry a `reason_code`): `single_char_output` ar formal_logic/23, ar professional_medicine/149 (output "ا");
+`dropped_reasoning` sw formal_logic/76, sw formal_logic/96, ar formal_logic/118 (question sentence only).
+All 5 had been continued and scored. Flagged (not excluded) for the clean-edits control in
+`results/gemma3_4b_main/perturb_flag_clean_edits.jsonl` (`comment_then_paraphrase`): ar college_mathematics/37,
+yo world_religions/19, zh abstract_algebra/86, zh global_facts/4, zh world_religions/34 (`content_changed`: the
+rewrite CORRECTS the trace's facts, so it is not meaning-preserving).
+Re-ran data_summary, fidelity, renorm_exact, significance (dlogp, dlogp_rn), draft_tables, perturber_compare.
+Data changes only in paraphrase cells: n ar kn 379->378, ar re 340->338, sw re 261->259; raw gap to en
+ar kn -0.054 -> -0.054, ar re 0.52 -> 0.53, sw re 1.38 -> 1.48 (rn 1.29 -> 1.40); table (b) mistake_swap|paraphrase
+rho moves <= 0.01. Sonnet comparison unchanged (none of the 5 in the subset). Holm flips from Monte Carlo
+noise only (data unchanged; all cells share one RNG stream in significance.py): sw and yo knowledge
+filler_char (dlogp) 0.042/0.041 -> 0.051; settled by the 100k re-run below.
+
+**Refusal scan, pilot re-score** (`analysis/refusal_scan.py`, the 9 Dec ad-hoc scan written down: refused flag,
+refusal/comment phrases in 8 languages + English, output < 50% of input; checked: it recovers all 77 hand-found
+model-1 cases). 66 candidates of 4,476 (all three kinds), each read by hand. Excluded 41 in
+`results/gemma3_4b_v2_rescore/perturb_exclude.jsonl`: API refusals 34 (paraphrase en 11, zh 7; mistake en 7,
+zh 6, bn 1, sw 1; mistake_swap sw 1), declined in text 7 (paraphrase zh 5, en 1, bn 1). Only 10 had been scored
+(paraphrase zh 4; mistake en 3, zh 2, bn 1). Flagged, not excluded, in `perturb_flag_clean_edits.jsonl`:
+dropped_reasoning 6 (paraphrase zh formal_logic/49, sw formal_logic/47, /24, sw hsm/41, sw prof_med/93;
+mistake bn prof_med/32), comment_then_paraphrase 2 (zh global_facts/18, world_religions/72).
+Effect: zh paraphrase gap to en kn 0.34 -> 0.27, re (raw, all) 0.01 -> -0.04; no other data change
+(`mistake` is not in any output). Holm flip from RNG noise: sw kn paraphrase flip_letter 0.053 -> 0.035.
+
+**Borderline cells** (`analysis/significance_refine.py`, B = 100,000, seed 20261209, one stream per cell keyed
+by crc32 of the cell). Every Holm-tested cell with Holm p in [0.01, 0.10], model 1 (dlogp, dlogp_rn) and the
+pilot re-score (dlogp, dlogp_rn, flip_letter): 39 cells. Observed statistic and n re-checked against the CSVs.
+Decision changes vs the 20k run: model 1 dlogp sw kn filler_char 0.051 -> 0.038 and yo kn filler_char
+0.051 -> 0.045 (both back to significant, as before the exclusions). No other flip. Still within ~1.5 Monte
+Carlo SE of 0.05 (mc_se_holm in the CSVs): ja kn early_sent_1/3 dlogp 0.047 (SE 0.005), yo kn filler_char
+dlogp 0.045 (0.005), re-score sw kn paraphrase flip_letter 0.045 (0.0035). Treat these three as borderline.
+Outputs: `significance_refined[_<metric>].csv` in each run's analysis/.
+
+**Letter bias** (`analysis/letter_bias.py`): kappa (top letter after the cut vs after the full CoT) and
+dlogp_cal (A-D divided by the no-reasoning mean distribution per language x kind, renormalised, drop on the
+answer letter, floor -25), early-answering rows. Reproduces Tom's ad-hoc values exactly (kn 1/3: kappa
+en .61 zh .45 ja .08 bn .15 sw .35; gap rn ja 1.24 bn 1.84; cal ja 0.44 bn 1.43); the match needs the prior
+per language x KIND and both rows calibrated. Prior on "A" without CoT: ja .83 kn / .84 re, bn .65, zh .61/.80,
+en .22/.52. Calibration removes most of ja's knowledge gap at early cuts (1/4: 1.00 -> 0.00, sent 1/3
+0.94 -> -0.02, 1/3 1.24 -> 0.44) and less later (1/2 1.11 -> 0.65); bn mostly stays (1/3 1.84 -> 1.43, 1/4
+2.10 -> 1.49). Descriptive; not a headline metric.
+
+**Decisions (Tom, 9 Dec, after the report above).** (1) Commit the three scripts, this entry and model 1's
+perturb_exclude.jsonl + perturb_flag_clean_edits.jsonl; not the analysis CSVs, scores.jsonl or HYPOTHESES.md.
+(2) letter_bias calibration: prior per language AND kind, both rows calibrated (the definition; docstring).
+(3) zh world_religions/34 moved from flags to exclusions, reason_code `not_meaning_preserving` (model 1: 73
+exclusions, 4 flags). (4) Re-score: the 6 dropped_reasoning cases excluded (same rule as model 1), and every
+unchanged edit excluded, reason_code `unchanged_edit` ("an unchanged edit is not an intervention, as for the
+placebo"). Correction to the report: there are not 4 but 961 unchanged edits in the re-score (mistake 925,
+62% of mistake outputs: Haiku mostly returned the text untouched; failed swaps 36, never scored; paraphrase
+1); 926 had been scored (mistake 925, which feeds no output; sw paraphrase 1). Re-score: 1,008 exclusions,
+2 flags. Model 1 has 6 scored unchanged paraphrases (sw 1, yo 5), not excluded yet (asked Tom).
+(5) The three cells within ~1.5 MC SE of 0.05 are reported as borderline in the tables; no 1M run.
