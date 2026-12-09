@@ -82,6 +82,21 @@ def load(run_dirs: list[str | Path], exclude: bool = True) -> dict[str, pd.DataF
                 print(f"[load] {name}: dropped {sum(drop)} rows of excluded (item, language) pairs (data/exclusions.csv)")
             df = df[[not d for d in drop]].reset_index(drop=True)
         out[name] = df
+    if exclude:  # per-run perturb_exclude.jsonl: perturber outputs read by hand and judged unusable (refusals)
+        pex = pd.concat([read_jsonl(Path(d) / "perturb_exclude.jsonl") for d in run_dirs], ignore_index=True)
+        if len(pex):
+            keys = set(zip(pex.cell, pex.item_id, pex.kind))
+            for name, kcol in [("scores", "intervention"), ("continuations", None)]:
+                df = out[name]
+                if not len(df):
+                    continue
+                kinds = df[kcol].map(canonical) if kcol else pd.Series("paraphrase", index=df.index)
+                drop = [(c, i, k) in keys for c, i, k in zip(df.cell, df.item_id, kinds)]
+                print(f"[load] {name}: dropped {sum(drop)} rows of excluded perturbations (perturb_exclude.jsonl)")
+                out[name] = df[[not d for d in drop]].reset_index(drop=True)
+            p = out["perturbations"]
+            if len(p):
+                p["excluded"] = p.custom_id.isin(set(pex.custom_id))
     g = out["generations"]
     if len(g):
         g["lang"] = g["trace_lang"]

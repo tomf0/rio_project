@@ -172,10 +172,33 @@ the next chunk and step over the rows in between: those were never scored and NO
     (custom_id + reason); no data deleted, no definitions changed.
 - New: `perturb_exclude.jsonl` per run (optional). `run_continue` and `run_score.external_texts` skip the
   listed perturbations (and their continuations). Model 1 has no such file, so nothing changes there.
-- Caveat for Tom: model 1 (Haiku) has 9 stop_reason `refusal` rows. 8 are empty and were never scored.
-  1 (zh-zh global_facts/95 paraphrase) is a truncated refusal (98 of 657 chars) that was continued and
-  scored as if it were a paraphrase. Not excluded yet: Tom to decide.
-- S3 + S4 + fidelity on the Sonnet subset started 9 Dec 10:09 UTC (tmux `sonnet_s3`; 1,416 continuations).
+- S3 + S4 + fidelity on the Sonnet subset: 9 Dec 10:09-10:50 UTC, 1,416 continuations, no skips.
+
+### Same refusal rule applied to model 1's Haiku paraphrases (Tom, 9 Dec)
+- Scanned all 5,461 Haiku paraphrases: the `refused` flag (37), refusal phrases in 8 languages, and every
+  output under 50% of the input length; read each candidate. The same scans on Sonnet found nothing new.
+- `refused` misses refusals written in the target language (ar "لا يمكنني إعادة صياغة…", zh "我无法按要求改写…",
+  bn, yo). Detector not changed (definition); found by hand instead.
+- 67 real refusals excluded in `results/gemma3_4b_main/perturb_exclude.jsonl` (37 flagged + 30 missed);
+  38 of them had been continued and scored: ar 19, yo 9, zh 6, bn 2, en 1, ja 1.
+- Not excluded (not refusals; for Tom): 5 add a comment and then paraphrase (ar college_mathematics/37,
+  yo world_religions/19, zh abstract_algebra/86, zh global_facts/4; zh world_religions/34 rewrites with the
+  facts *corrected*); 2 ar outputs are the single character "ا" (formal_logic/23, professional_medicine/149);
+  3 sw/ar formal_logic outputs paraphrase only the question sentence (sw 76, sw 96, ar 118).
+- `analysis/common.load` drops scores/continuations of perturb_exclude rows (perturbations keep an
+  `excluded` column). Model 1 analyses re-run; old outputs kept in /root/work/analysis_main_before_haiku_excl.
+- Effect (renorm_exact, paraphrase raw gap to en): ar reasoning 0.72 -> 0.55, yo reasoning 1.24 -> 0.88,
+  yo knowledge 1.72 -> 1.54, ar knowledge 0.03 -> -0.05; others within 0.04. No Holm verdict on paraphrase
+  changed. One verdict elsewhere flipped: ja knowledge early_sent_1/3 (data unchanged; permutation p 0.0012
+  -> 0.0006, Holm 0.07 -> 0.035): Monte Carlo noise at the threshold, so treat it as borderline.
+
+### Sonnet vs Haiku, paired (analysis/perturber_compare.py; both perturbers scored, neither excluded)
+- 2,751 paired rows; baselines identical (same traces).
+- Paraphrase, raw gap to English D (H -> S): es -0.39 -> -0.89, zh -0.32 -> -0.44, ja -0.27 -> -0.35,
+  ar 0.04 -> -0.38, bn 0.54 -> 0.43, sw 0.82 -> 0.71, yo 0.73 -> -0.34 (n 67). Every 95% CI of D_S - D_H
+  contains 0 (n 67-194 per language). Ordering kept: bn and sw have the largest gaps under both.
+- mistake_swap: D within ±0.3 under both except sw (0.30 -> 0.51); all CIs contain 0.
+- Caveat: 200-item subset, wide CIs; "no detectable perturber effect", not "no effect".
 
 ## Step 3c: generations pushed
 
