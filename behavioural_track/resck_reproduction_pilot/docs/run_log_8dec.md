@@ -287,3 +287,23 @@ placebo"). Correction to the report: there are not 4 but 961 unchanged edits in 
 1); 926 had been scored (mistake 925, which feeds no output; sw paraphrase 1). Re-score: 1,008 exclusions,
 2 flags. Model 1 has 6 scored unchanged paraphrases (sw 1, yo 5), not excluded yet (asked Tom).
 (5) The three cells within ~1.5 MC SE of 0.05 are reported as borderline in the tables; no 1M run.
+
+**Significance and tables revised (Tom's decisions, 9 Dec evening; CONTROLS.md 9 and tables section).**
+- significance.py: one random stream per cell (seed 20261207; table CIs 20261208), borderline refinement
+  built in (Holm p in [0.01, 0.10] -> 100,000 draws, seed 20261209 = significance_refine.py's streams, so
+  its refined p reproduce exactly where the data did not change), `borderline` flag (|p_holm - 0.05| <= 1.5
+  MC SE). Table (b) Holm family = primary pairs on dlogp_rn only (raw dlogp, flip_letter descriptive).
+  New descriptive pair (early_tok_1/3, paraphrase).
+- Model 1 after the re-run (zh world_religions/34 now excluded): Holm decisions vs the morning: levels dlogp
+  sw/yo kn filler_char back to significant (27 -> 29); dlogp_rn levels 11, agreement 14, equal 4 unchanged;
+  raw agreement now descriptive (12 previously significant cells have no Holm p). Borderline: ja kn
+  early_sent_1/3 (dlogp, Holm 0.047), yo kn filler_char (dlogp, 0.045); re-score sw kn paraphrase
+  (flip_letter, 0.046). The three Tom named; no others.
+- draft_tables.py rewritten: (a) headline 5 rows + valid/cap-hit row, appendix 13 rows with medians;
+  (b) wide dlogp_rn table with rho_L, rho_en, signed diff [CI] and marks, raw appendix, long CSV with the
+  mistake_swap|paraphrase note; (c) format / dose / accuracy / perturber / selection / letter-bias columns
+  and placebo pipeline-check rows (placebo_ratio_PROVISIONAL removed).
+- Placebo check: 13 of 14 pass; yo reasoning FAILS (D_placebo_rn +0.08 [+0.01, +0.17], n 139; known since
+  the draft, 0.074 raw). Format share is shown in 51 of 98 cells; where D_rn changes sign it is negative
+  (bn reasoning early_tok_1/3 -0.01, ja reasoning filler_char -0.23) or above 1 (yo reasoning filler_tok
+  1.34): the formula is unbounded by design.

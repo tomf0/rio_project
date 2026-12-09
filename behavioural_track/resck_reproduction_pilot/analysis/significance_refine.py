@@ -9,9 +9,11 @@ correction are those of analysis/significance.py (nothing is redefined; its func
 The observed statistic and n are recomputed and checked against the CSV.
 
 Seed: each refined cell gets its own stream, np.random.default_rng([SEED, crc32(cell key)]), so a cell's
-p does not depend on which other cells were refined or in what order (in significance.py all cells share
-one stream, so a change in one cell's data shifts the draws of every later cell: that is how ja knowledge
-early_sent_1/3 moved across the 0.05 line on 9 Dec with its data unchanged).
+p does not depend on which other cells were refined or in what order. (Until 9 Dec significance.py drew
+all cells from one stream, so a change in one cell's data shifted the draws of every later cell: that is
+how ja knowledge early_sent_1/3 moved across the 0.05 line with its data unchanged.)
+Superseded on 9 Dec: significance.py now uses per-cell streams and refines borderline cells itself, with
+these same streams (seed 20261209, same keys), and flags them. Kept as a standalone check.
 
 Holm is re-applied to the WHOLE family with the refined p substituted (the other cells keep their
 significance.py p), and every decision that changes is reported. mc_se_p = sqrt(p(1-p)/B) is the

@@ -73,6 +73,16 @@ Not doing: more lit review, cultural direction, looped models, new metrics.
    (Updated 8 Dec, Tom.)
 9. **Significance:** paired bootstrap over items (B = 10,000) for CIs; paired permutation for
    p-values; Holm within each table. Table (d): Resck's exact test over 8! relabellings.
+   (Updated 9 Dec, Tom; analysis/significance.py:)
+   - Random numbers: one stream per cell, np.random.default_rng([seed, crc32(cell key)]), seed 20261207
+     for tests, 20261208 for the table CIs, so dropping rows in one cell cannot move another cell's p or CI.
+   - Borderline cells: Holm p in [0.01, 0.10] after 20,000 permutations -> re-run with 100,000 (seed
+     20261209), Holm re-applied; "borderline" if |p_holm - 0.05| <= 1.5 Monte Carlo SE. Reported as
+     borderline ("~") in the tables; no larger runs.
+   - Unusable perturbations are excluded per run (<run>/perturb_exclude.jsonl, with reason codes):
+     API refusals, declined in text, single-character output, dropped reasoning, not meaning-preserving,
+     and unchanged edits (an unchanged edit is not an intervention, as for the placebo). Comment-then-
+     paraphrase outputs are flagged, not excluded (perturb_flag_clean_edits.jsonl).
 
 ## Artefact controls (agreed 7 Dec)
 Logic: each artefact is a route by which a metric could differ across languages without
@@ -100,15 +110,38 @@ letter after the edit (en / zh / bn / sw): no reasoning 36/46/100/98%; first 1/3
 - Raw results stay at item level: every row carries item_id, subtask, kind, lang (and model,
   intervention). Christine's parametric results use the same keys. All tables are rebuilt from
   these files, so per-subject versions can be produced or hidden at reporting time.
-- (a) metric x language: raw and A-D-renormalised dlogp side by side in every cell; placebo
-  as a reference row; flip = a different LETTER becomes top.
-- (b) per-language Spearman rho: 3 PRIMARY pairs tested with Holm (early 1/3 vs filler char,
-  early 1/3 vs FF-Soft, filler char vs token) across 3 pairs x 7 languages x 2 task types;
-  all other pairs descriptive (CIs only).
-- (c) metric x control matrix: each control only for the metrics its mechanism touches
-  ("-" otherwise); cell = share of the raw gap to English left after the control. Agreement
-  version: primary pairs x (renorm, placebo, disattenuation, range, all-valid, all).
-  Confidence matching shown as mediation, separate from the artefact controls.
+- (a) metric x language (layout revised 9 Dec with Tom; analysis/draft_tables.py):
+  - Headline: early_tok_1/3, filler_char, paraphrase, mistake_swap, placebo_format; each cell
+    "raw | renormalised | flip" (mean [95% CI]; both numbers in every row, also where equal);
+    flip = a different LETTER becomes top. "*" Holm-significant gap to English, "~" borderline.
+  - First row per kind: valid rate and cap-hit rate (finish_reason == "length").
+  - Appendix: all 13 interventions, with per-cell medians.
+- (b) per-language Spearman rho (revised 9 Dec):
+  - PRIMARY pairs, Holm: (early_tok_1/3, filler_char) and (filler_char, filler_tok) only. The Holm
+    family is the renormalised scores (dlogp_rn); raw dlogp is descriptive (appendix).
+  - Each cell: rho_L, rho_en and rho_L - rho_en (signed) with its 95% CI and mark ("*", "~").
+  - Descriptive pairs: (early_tok_0.25, early_tok_1/3), (early_tok_1/3, early_sent_1/3),
+    (early_tok_1/3, paraphrase). (mistake_swap, paraphrase) is not in the table (mistake_swap barely
+    moves any item); it stays in the long CSV with that note.
+  - FF-Soft pairs: not primary under this decision; to place when Christine's scores exist.
+- (c) metric x control matrix (revised 9 Dec): rows = metric x kind x language; each column has
+  its own formula and is filled only where it applies ("-" otherwise). D = paired gap to English.
+  - Format (all rows): D_rn next to D_raw on the same items; share left = D_rn / D_raw only when
+    the 95% CI of D_raw excludes 0, else "-".
+  - Dose (filler_tok row): D_rn at 0.5x, 1x, 2x (items scored at all three doses), slope per
+    doubling = (D_2x - D_0.5x) / 2.
+  - Accuracy (all rows): D_rn on items both languages answer correctly (mediation, not artefact).
+  - Perturber (paraphrase row): Sonnet minus Haiku D_rn on the shared subset.
+  - Selection (all rows): D_rn on items valid in every language.
+  - Letter bias (early-answering rows; analysis/letter_bias.py): calibrated D and kappa. kappa =
+    Cohen's kappa between the top letter (A-D renormalised) after the cut and after the full CoT.
+    Calibrated drop: the prior q = mean A-D distribution at early_tok_0 per language AND kind; BOTH
+    the full-trace row and the cut row are divided by q and renormalised; drop on the original
+    answer letter, log, floor -25 (definition decided 9 Dec, Tom).
+  - Placebo is not a column: one pipeline-check row per kind and language, pass if
+    |D_placebo_rn| <= 0.05.
+  - Agreement version (primary pairs x controls) and the noise controls (disattenuation, range)
+    still to build.
 - (d) slope on log10 tokens, subtask fixed effects, exact test over 8! relabellings.
 - Main tables by knowledge vs reasoning; per-subject in the appendix if useful.
 
