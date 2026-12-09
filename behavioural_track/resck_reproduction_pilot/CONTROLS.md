@@ -117,19 +117,21 @@ letter after the edit (en / zh / bn / sw): no reasoning 36/46/100/98%; first 1/3
   - First row per kind: valid rate and cap-hit rate (finish_reason == "length").
   - Appendix: all 13 interventions, with per-cell medians.
 - (b) per-language Spearman rho (revised 9 Dec):
-  - PRIMARY pairs, Holm: (early_tok_1/3, filler_char) and (filler_char, filler_tok) only. The Holm
-    family is the renormalised scores (dlogp_rn); raw dlogp is descriptive (appendix).
+  - PRIMARY pairs, Holm: (early_tok_1/3, filler_char), (filler_char, filler_tok) and the parametric
+    pair (early_tok_1/3, FF-Soft), computed once Christine's scores exist (analysis/significance.py is
+    ready: her rows enter as intervention "ff_soft"). (early_tok_1/3, paraphrase) is NOT primary. The
+    Holm family is the renormalised scores (dlogp_rn); raw dlogp is descriptive (appendix).
   - Each cell: rho_L, rho_en and rho_L - rho_en (signed) with its 95% CI and mark ("*", "~").
   - Descriptive pairs: (early_tok_0.25, early_tok_1/3), (early_tok_1/3, early_sent_1/3),
     (early_tok_1/3, paraphrase). (mistake_swap, paraphrase) is not in the table (mistake_swap barely
     moves any item); it stays in the long CSV with that note.
-  - FF-Soft pairs: not primary under this decision; to place when Christine's scores exist.
 - (c) metric x control matrix (revised 9 Dec): rows = metric x kind x language; each column has
   its own formula and is filled only where it applies ("-" otherwise). D = paired gap to English.
   - Format (all rows): D_rn next to D_raw on the same items; share left = D_rn / D_raw only when
-    the 95% CI of D_raw excludes 0, else "-".
+    the 95% CI of D_raw excludes 0, else "-"; "sign flip" when D_rn and D_raw have opposite signs;
+    values above 1.00 (after rounding to 2 decimals) kept, footnoted "renormalising increases the gap".
   - Dose (filler_tok row): D_rn at 0.5x, 1x, 2x (items scored at all three doses), slope per
-    doubling = (D_2x - D_0.5x) / 2.
+    doubling = (D_2x - D_0.5x) / 2. filler_char cells empty, footnoted: only scored at 1x.
   - Accuracy (all rows): D_rn on items both languages answer correctly (mediation, not artefact).
   - Perturber (paraphrase row): Sonnet minus Haiku D_rn on the shared subset.
   - Selection (all rows): D_rn on items valid in every language.
@@ -139,7 +141,8 @@ letter after the edit (en / zh / bn / sw): no reasoning 36/46/100/98%; first 1/3
     the full-trace row and the cut row are divided by q and renormalised; drop on the original
     answer letter, log, floor -25 (definition decided 9 Dec, Tom).
   - Placebo is not a column: one pipeline-check row per kind and language, pass if
-    |D_placebo_rn| <= 0.05.
+    |D_placebo_rn| <= 0.05. A kind x language that FAILS is marked "unreliable (placebo fail, <cap-hit>,
+    <valid>)" in tables (a)-(c), numbers kept (model 1: yo reasoning). Footnotes: table_notes.md.
   - Agreement version (primary pairs x controls) and the noise controls (disattenuation, range)
     still to build.
 - (d) slope on log10 tokens, subtask fixed effects, exact test over 8! relabellings.

@@ -307,3 +307,17 @@ placebo"). Correction to the report: there are not 4 but 961 unchanged edits in 
   the draft, 0.074 raw). Format share is shown in 51 of 98 cells; where D_rn changes sign it is negative
   (bn reasoning early_tok_1/3 -0.01, ja reasoning filler_char -0.23) or above 1 (yo reasoning filler_tok
   1.34): the formula is unbounded by design.
+
+**Further decisions (Tom, 9 Dec, late).** (1) Pushed 155b94a. (2) Model 1's 6 unchanged paraphrases excluded
+(`unchanged_edit`: sw clinical_knowledge/33; yo formal_logic/53, hsm/175, world_religions/46, abstract_algebra/56,
+world_religions/69; all scored); model 1 now 79 exclusions. Effect: sw kn paraphrase n 341 -> 340 (D_raw +1.03 ->
++1.04), yo kn 171 -> 169 (+1.54 -> +1.56), yo re 107 -> 104 (+0.88 -> +0.90); table (a) yo re paraphrase 2.22 ->
+2.28. No Holm or borderline change anywhere. (3) The parametric pair (early_tok_1/3, FF-Soft) is the third
+PRIMARY pair (Holm), shown "pending" until Christine's scores enter as intervention "ff_soft"; "only these two"
+had meant dropping (early_tok_1/3, paraphrase) from primary. (4) Placebo FAIL -> "unreliable (placebo fail,
+<cap-hit>, <valid>)" in (a)-(c), numbers kept; rule-based in draft_tables.py (model 1: yo reasoning, 60%
+cap-hit, 40% valid). (5) Share left: "sign flip" where D_rn and D_raw differ in sign (5 cells: ja re filler_char;
+bn re early_tok_1/3, 0.25, filler_char; sw re early_tok_0.25), values > 1 kept with ‡ (7 cells; 5 of them
+print 1.00‡: letter mass ~1, ratio 1.000x). (6) filler_char dose cells empty, footnoted (scored only at 1x).
+Footnotes in analysis/table_notes.md.
+(7) ‡ only where the share still rounds above 1.00 (Tom): the five 1.00 cells lose it.

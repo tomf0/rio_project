@@ -17,7 +17,11 @@ table (b)'s Holm family; flip_letter). Outputs for a metric other than dlogp get
    with both metrics in every language); statistic = variance of rho across languages.
    Holm (decided 9 Dec): only the PRIMARY pairs on the renormalised scores (HOLM_METRICS = dlogp_rn) form
    the family; raw dlogp, flip_letter and all descriptive pairs get raw p and CIs only (p_holm empty).
-   FF-Soft pairs are not primary (9 Dec); they are placed when Christine's scores exist.
+   Three PRIMARY pairs (CONTROLS.md, confirmed 9 Dec): (early_tok_1/3, filler_char), (filler_char,
+   filler_tok) and the parametric pair (early_tok_1/3, ff_soft). The FF-Soft pair is skipped (like any
+   pair whose intervention is missing) until Christine's scores are loaded as rows with intervention
+   "ff_soft" and the FF-Soft value in the tested column, same keys (cell, item_id, kind, lang); it then
+   joins the Holm family with no code change (family 28 -> 42 cells on model 1).
 3. Random numbers (decided 9 Dec): every cell has its OWN stream, np.random.default_rng([SEED, crc32(key)]),
    key = "<metric>|<family>|<cell>" (bootstrap: key + "|boot"). Dropping rows in one cell therefore cannot
    move the p or CI of any other cell (with one shared stream it did: 9 Dec, sw/yo filler_char).
@@ -42,7 +46,8 @@ import pandas as pd
 from analysis.common import lang_sort, load, metrics
 
 LEVEL_METRICS = ["early_tok_1/3", "early_sent_1/3", "filler_char", "filler_tok", "mistake_swap", "paraphrase"]
-PRIMARY_PAIRS = [("early_tok_1/3", "filler_char"), ("filler_char", "filler_tok")]  # only these two (9 Dec)
+FF_SOFT = "ff_soft"  # intervention name for Christine's FF-Soft rows (not loaded yet)
+PRIMARY_PAIRS = [("early_tok_1/3", "filler_char"), ("filler_char", "filler_tok"), ("early_tok_1/3", FF_SOFT)]
 DESCRIPTIVE_PAIRS = [("early_tok_0.25", "early_tok_1/3"), ("early_tok_1/3", "early_sent_1/3"),
                      ("early_tok_1/3", "paraphrase"), ("mistake_swap", "paraphrase")]
 HOLM_METRICS = {"dlogp_rn"}  # metrics whose agreement / equal tests form table (b)'s Holm family

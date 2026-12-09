@@ -57,11 +57,26 @@ HEADLINE = ["early_tok_1/3", "filler_char", "paraphrase", "mistake_swap", "place
 C_METRICS = ["early_tok_1/3", "early_tok_0.25", "early_sent_1/3", "filler_char", "filler_tok", "mistake_swap", "paraphrase"]
 EARLY_ROWS = ["early_tok_1/3", "early_tok_0.25", "early_sent_1/3"]
 DOSES = ["filler_tok_0.5", "filler_tok", "filler_tok_2"]
-B_PAIRS = ["early_tok_1/3 | filler_char", "filler_char | filler_tok",
+B_PAIRS = ["early_tok_1/3 | filler_char", "filler_char | filler_tok", "early_tok_1/3 | ff_soft",
            "early_tok_0.25 | early_tok_1/3", "early_tok_1/3 | early_sent_1/3", "early_tok_1/3 | paraphrase"]
 PLACEBO_TOL = 0.05
 KINDS = ["knowledge", "reasoning"]
 DASH = "-"
+UNRELIABLE = "(unreliable) "
+GT1 = "‡"  # share left > 1
+NOTES = """# Notes for tables (a)-(c) (written by analysis/draft_tables.py)
+
+- `*` Holm-significant gap to English (p_holm < 0.05 in its family); `~` borderline: |p_holm - 0.05| within
+  1.5 Monte Carlo standard errors (analysis/significance.py). No mark: not significant, or not in a Holm family.
+- `(unreliable)`: a kind x language whose placebo pipeline check fails (|D_placebo_rn| > 0.05). The numbers are
+  kept; the label in table (a)'s first row and table (c)'s `reliability` column gives the reason with its
+  placebo gap, cap-hit and valid rates. {unreliable}
+- Table (c), format: share left = D_rn / D_raw, shown only when the 95% CI of D_raw excludes 0; "sign flip" when
+  D_rn and D_raw have opposite signs; `‡` share above 1.00 after rounding to 2 decimals: renormalising increases the gap.
+- Table (c), dose: filler_char rows are empty because filler_char was only scored at 1x; the dose curve is
+  filler_tok at 0.5x / 1x / 2x.
+- Table (b): the parametric primary pair (early_tok_1/3 | ff_soft) is empty until Christine's FF-Soft scores exist.
+"""
 
 
 def rng_for(key: str) -> np.random.Generator:
@@ -107,8 +122,31 @@ def marks(out: Path) -> dict:
     return res
 
 
+def placebo_checks(m: pd.DataFrame, gens: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Placebo pipeline check per kind x language (D_placebo_rn, pass if |D| <= PLACEBO_TOL), and the
+    'unreliable' label for each failing kind x language: {(kind, lang): label}."""
+    w = m[m.intervention == "placebo_format"].pivot_table(index=["item_id", "kind"], columns="lang", values="dlogp_rn")
+    rows, unrel = [], {}
+    for kind in KINDS:
+        try:
+            pl = w.xs(kind, level="kind")
+        except KeyError:
+            continue
+        for lang in [l for l in lang_sort(m.lang) if l != "en" and l in pl]:
+            d = paired(pl, lang)
+            lo, hi = ci(d, f"c|{kind}|{lang}|placebo")
+            ok = bool(abs(d.mean()) <= PLACEBO_TOL)
+            rows.append({"kind": kind, "metric": "placebo_format (pipeline check)", "lang": lang, "n_placebo": len(d),
+                         "D_placebo_rn": d.mean(), "D_placebo_rn_lo": lo, "D_placebo_rn_hi": hi, "placebo_pass": ok})
+            if not ok:
+                g = gens[(gens.lang == lang) & (gens.kind == kind)]
+                unrel[(kind, lang)] = (f"unreliable (placebo fail, {(g.finish_reason == 'length').mean():.0%} cap-hit, "
+                                       f"{g.valid.mean():.0%} valid)")
+    return pd.DataFrame(rows), unrel
+
+
 # ---- (a) --------------------------------------------------------------------------------------------
-def table_a(m: pd.DataFrame, gens: pd.DataFrame, mk: dict):
+def table_a(m: pd.DataFrame, gens: pd.DataFrame, mk: dict, unrel: dict):
     rows = []
     for kind in KINDS:
         for lang in lang_sort(m.lang):
@@ -132,7 +170,9 @@ def table_a(m: pd.DataFrame, gens: pd.DataFrame, mk: dict):
                              "mark_raw": mk.get(("raw", lang, kind, iv), ""), "mark_rn": mk.get(("rn", lang, kind, iv), "")})
     long = pd.DataFrame(rows)
     hdr = long[long.intervention == "(valid | cap-hit)"].copy()
-    hdr["cell"] = [f"valid {v:.3f} | cap-hit {c:.3f} (n {n})" for v, c, n in zip(hdr.valid, hdr.cap_hit, hdr.n)]
+    hdr["cell"] = [f"valid {v:.3f} | cap-hit {c:.3f} (n {n})" + (f" | {unrel[(k, l)]}" if (k, l) in unrel else "")
+                   for v, c, n, k, l in zip(hdr.valid, hdr.cap_hit, hdr.n, hdr.kind, hdr.lang)]
+    long["reliability"] = [unrel.get((k, l), "") for k, l in zip(long.kind, long.lang)]
     body = long[long.intervention != "(valid | cap-hit)"].copy()
 
     def cell(r, medians: bool) -> str:
@@ -141,7 +181,7 @@ def table_a(m: pd.DataFrame, gens: pd.DataFrame, mk: dict):
         if medians:
             raw += f" med {f(r.dlogp_median)}"
             rn += f" med {f(r.dlogp_rn_median)}"
-        return f"{raw} | {rn} | flip {f(r.flip_letter)}"
+        return (UNRELIABLE if r.reliability else "") + f"{raw} | {rn} | flip {f(r.flip_letter)}"
 
     def wide(ivs, medians):
         b = body[body.intervention.isin(ivs)].copy()
@@ -154,7 +194,7 @@ def table_a(m: pd.DataFrame, gens: pd.DataFrame, mk: dict):
 
 
 # ---- (b) --------------------------------------------------------------------------------------------
-def table_b(out: Path, m: pd.DataFrame):
+def table_b(out: Path, m: pd.DataFrame, unrel: dict):
     parts = []
     for metric, sfx in [("dlogp_rn", "_dlogp_rn"), ("dlogp", "")]:
         p = out / f"significance_agreement{sfx}.csv"
@@ -169,17 +209,21 @@ def table_b(out: Path, m: pd.DataFrame):
             f"{TAU}: " + ", ".join(f"{k} {v:.2f}" for k, v in moved.items()) + ")")
     t["note"] = np.where(t.pair == "mistake_swap | paraphrase", note, np.where(t.primary & (t.score == "dlogp_rn"), "Holm family", "descriptive"))
     t["mark"] = np.where(t.borderline, "~", np.where(t.sig_holm, "*", ""))
-    t["cell"] = [f"{f(a)} | en {f(e)} | {fci(d, lo, hi, signed=True)}{mk}"
-                 for a, e, d, lo, hi, mk in zip(t.rho_l, t.rho_en, t["diff"], t.diff_lo, t.diff_hi, t.mark)]
+    t["reliability"] = [unrel.get((k, l), "") for k, l in zip(t.kind, t.lang)]
+    t["cell"] = [(UNRELIABLE if u else "") + f"{f(a)} | en {f(e)} | {fci(d, lo, hi, signed=True)}{mk}"
+                 for a, e, d, lo, hi, mk, u in zip(t.rho_l, t.rho_en, t["diff"], t.diff_lo, t.diff_hi, t.mark, t.reliability)]
 
     def wide(score):
         s = t[(t.score == score) & t.pair.isin(B_PAIRS)]
         w = s.pivot_table(index=["kind", "pair"], columns="lang", values="cell", aggfunc="first")
         w = w[lang_sort(w.columns)]
-        return w.reindex([(k, p) for k in KINDS for p in B_PAIRS if (k, p) in w.index])
+        w = w.reindex([(k, p) for k in KINDS for p in B_PAIRS])  # every pair shown, also before its data exist
+        missing = w.isna().all(1)
+        w.loc[missing] = "pending (no scores yet)"
+        return w
 
     cols = ["score", "pair", "primary", "kind", "lang", "n", "rho_l", "rho_l_lo", "rho_l_hi", "rho_en", "rho_en_lo",
-            "rho_en_hi", "diff", "diff_lo", "diff_hi", "p", "n_perm", "p_holm", "mc_se_holm", "sig_holm", "borderline", "note"]
+            "rho_en_hi", "diff", "diff_lo", "diff_hi", "p", "n_perm", "p_holm", "mc_se_holm", "sig_holm", "borderline", "reliability", "note"]
     return wide("dlogp_rn"), wide("dlogp"), t[cols]
 
 
@@ -192,14 +236,14 @@ def paired(w: pd.DataFrame, lang: str, items=None) -> np.ndarray:
     return (x[lang] - x["en"]).to_numpy()
 
 
-def table_c(m: pd.DataFrame, gens: pd.DataFrame, pc: pd.DataFrame, lb: pd.DataFrame):
+def table_c(m: pd.DataFrame, gens: pd.DataFrame, pc: pd.DataFrame, lb: pd.DataFrame, placebo: pd.DataFrame, unrel: dict):
     langs = [l for l in lang_sort(m.lang) if l != "en"]
     W = {c: m.pivot_table(index=["item_id", "kind", "intervention"], columns="lang", values=c) for c in ["dlogp", "dlogp_rn"]}
     g = gens.drop_duplicates(["lang", "item_id"], keep="last")
     correct = g.pivot_table(index="item_id", columns="lang", values="correct", aggfunc="first")
     valid = g.pivot_table(index="item_id", columns="lang", values="valid", aggfunc="first")
     all_valid = valid.index[valid.reindex(columns=lang_sort(m.lang)).fillna(False).astype(bool).all(1)]
-    rows, placebo = [], []
+    rows = []
     for kind in KINDS:
         def sub(c, iv):
             try:
@@ -248,30 +292,29 @@ def table_c(m: pd.DataFrame, gens: pd.DataFrame, pc: pd.DataFrame, lb: pd.DataFr
                                   "D_cal_lo": q.at[lang, "gap_dlogp_cal_lo"], "D_cal_hi": q.at[lang, "gap_dlogp_cal_hi"],
                                   "kappa_l": q.at[lang, "kappa"], "kappa_en": q.at["en", "kappa"] if "en" in q.index else np.nan})
                 rows.append(r)
-            pl = sub("dlogp_rn", "placebo_format")
-            if lang in pl:
-                d = paired(pl, lang)
-                lo, hi = ci(d, f"c|{kind}|{lang}|placebo")
-                placebo.append({"kind": kind, "metric": "placebo_format (pipeline check)", "lang": lang, "n_placebo": len(d),
-                                "D_placebo_rn": d.mean(), "D_placebo_rn_lo": lo, "D_placebo_rn_hi": hi,
-                                "placebo_pass": bool(abs(d.mean()) <= PLACEBO_TOL)})
-    num = pd.concat([pd.DataFrame(rows), pd.DataFrame(placebo)], ignore_index=True)
+    num = pd.concat([pd.DataFrame(rows), placebo], ignore_index=True)
+    num["reliability"] = [unrel.get((k, l), "") for k, l in zip(num.kind, num.lang)]
+    shown = num.D_raw_lo.gt(0) | num.D_raw_hi.lt(0)
+    num["share_display"] = np.select(
+        [~shown | num.share_left.isna(), np.sign(num.D_rn) != np.sign(num.D_raw), num.share_left.round(2) > 1],
+        [DASH, "sign flip", [f"{x:.2f}{GT1}" for x in num.share_left]],
+        default=[f"{x:.2f}" for x in num.share_left]) if "D_raw" in num else DASH
 
     def g_(r, c):
         return r[c] if c in r and r[c] == r[c] else np.nan
 
     fmt_rows = []
     for _, r in num.iterrows():
-        o = {"kind": r.kind, "metric": r.metric, "lang": r.lang}
+        o = {"kind": r.kind, "metric": r.metric, "lang": r.lang, "reliability": r.reliability or DASH}
         if r.metric.startswith("placebo"):
             o.update({c: DASH for c in ["format", "dose", "accuracy", "perturber", "selection", "letter_bias"]})
             o["pipeline_check"] = (f"{'pass' if r.placebo_pass else 'FAIL'}: D_rn {fci(r.D_placebo_rn, r.D_placebo_rn_lo, r.D_placebo_rn_hi, True)}"
                                    f" (n {int(r.n_placebo)})")
         else:
             o["format"] = (f"raw {fci(r.D_raw, r.D_raw_lo, r.D_raw_hi, True)} | rn {f(r.D_rn, True)} | "
-                           f"share {f(r.share_left)} (n {int(r.n_format)})")
+                           f"share {r.share_display} (n {int(r.n_format)})")
             o["dose"] = (f"{f(g_(r, 'D_rn_0.5x'), True)} / {f(g_(r, 'D_rn_1x'), True)} / {f(g_(r, 'D_rn_2x'), True)}; "
-                         f"slope {f(g_(r, 'slope_per_doubling'), True)} (n {int(r.n_dose)})") if g_(r, "n_dose") == g_(r, "n_dose") else DASH
+                         f"slope {f(g_(r, 'slope_per_doubling'), True)} (n {int(r.n_dose)})") if g_(r, "n_dose") == g_(r, "n_dose") else ("" if r.metric == "filler_char" else DASH)
             o["accuracy"] = f"{fci(r.D_rn_both_correct, r.D_rn_both_correct_lo, r.D_rn_both_correct_hi, True)} (n {int(r.n_acc)})"
             o["perturber"] = (f"{fci(r.D_rn_S_minus_H, r.D_rn_S_minus_H_lo, r.D_rn_S_minus_H_hi, True)} (n {int(r.n_perturber)})"
                               if g_(r, "n_perturber") == g_(r, "n_perturber") else DASH)
@@ -292,11 +335,12 @@ def main(run_dir: str, *args: str) -> None:
     m = with_placebo_filter(metrics(data["scores"]), data["scores"])
     gens = data["generations"]
     mk = marks(out)
-    long, wide_a, app_a = table_a(m, gens, mk)
+    placebo, unrel = placebo_checks(m, gens)
+    long, wide_a, app_a = table_a(m, gens, mk, unrel)
     long.to_csv(out / "table_a.csv", index=False)
     wide_a.to_csv(out / "table_a_wide.csv")
     app_a.to_csv(out / "table_a_appendix.csv")
-    wide_b, app_b, long_b = table_b(out, m)
+    wide_b, app_b, long_b = table_b(out, m, unrel)
     if len(long_b):
         wide_b.to_csv(out / "table_b.csv")
         app_b.to_csv(out / "table_b_appendix.csv")
@@ -311,9 +355,11 @@ def main(run_dir: str, *args: str) -> None:
     for name, df, hint in [("perturber_compare.csv", pc, "analysis.perturber_compare"), ("letter_bias.csv", lb, "analysis.letter_bias")]:
         if not len(df):
             print(f"table (c): {name} missing; run {hint} first (column left '-')")
-    num_c, fmt_c = table_c(m, gens, pc, lb)
+    num_c, fmt_c = table_c(m, gens, pc, lb, placebo, unrel)
     num_c.to_csv(out / "table_c_controls.csv", index=False)
     fmt_c.to_csv(out / "table_c.csv", index=False)
+    labels = "; ".join(f"{k} {l}: {v}" for (k, l), v in sorted(unrel.items())) or "none in this run"
+    (out / "table_notes.md").write_text(NOTES.format(unreliable=f"This run: {labels}."), encoding="utf-8")
     pd.set_option("display.width", 300, "display.max_columns", 30, "display.max_colwidth", 80)
     print("== (a) headline: raw dlogp [CI] | renormalised dlogp_rn [CI] | flip_letter\n")
     print(wide_a.to_string())
@@ -322,7 +368,7 @@ def main(run_dir: str, *args: str) -> None:
         print(wide_b.to_string())
     print("\n== (c)\n")
     print(fmt_c.to_string(index=False))
-    print(f"\nwrote {out}/table_a*.csv, table_b*.csv, table_c*.csv")
+    print(f"\nwrote {out}/table_a*.csv, table_b*.csv, table_c*.csv, table_notes.md")
 
 
 if __name__ == "__main__":
