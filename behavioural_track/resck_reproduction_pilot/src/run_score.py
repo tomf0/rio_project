@@ -63,14 +63,25 @@ def build_pieces(g: dict, tok) -> Pieces:
     return Pieces(ids(g["prompt"]), tokenize_trace(tok, lead, core, trail), ids(trail + BOX), ids(g["answer"]))
 
 
+def perturb_excluded(cfg: RunConfig) -> set[str]:
+    """custom_ids listed in <run>/perturb_exclude.jsonl (perturber outputs read by hand and judged unusable,
+    e.g. API refusals with an empty or truncated text; each row gives its reason). S3 and S4 skip them."""
+    return {r["custom_id"] for r in read_jsonl(cfg.run_dir / "perturb_exclude.jsonl")}
+
+
 def external_texts(cfg: RunConfig) -> dict[tuple[str, str], dict]:
-    """(cell, item_id) -> {"mistake" | "mistake_swap": core text, "paraphrase": core text} from S2 and S3."""
+    """(cell, item_id) -> {"mistake" | "mistake_swap": core text, "paraphrase": core text} from S2 and S3.
+    Perturbations listed in perturb_exclude.jsonl are left out (and so are their continuations)."""
     out: dict[tuple[str, str], dict] = {}
+    excluded = perturb_excluded(cfg)
+    skip = {(r["cell"], r["item_id"], r["kind"]) for r in read_jsonl(cfg.perturbations_path) if r.get("custom_id") in excluded}
     for r in read_jsonl(cfg.perturbations_path):
+        if r.get("custom_id") in excluded:
+            continue
         if r["kind"] in ("mistake", "mistake_swap") and r.get("output"):
             out.setdefault((r["cell"], r["item_id"]), {})[r["kind"]] = r["output"]
     for r in read_jsonl(cfg.continuations_path):
-        if r.get("valid"):
+        if r.get("valid") and (r["cell"], r["item_id"], "paraphrase") not in skip:
             out.setdefault((r["cell"], r["item_id"]), {})["paraphrase"] = r["cprime_core"]
     return out
 

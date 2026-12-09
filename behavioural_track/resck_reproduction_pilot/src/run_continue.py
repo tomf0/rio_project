@@ -25,7 +25,7 @@ import time
 from .config import RunConfig
 from .generate import make_backend
 from .parse import BOX, parse_generation, split_cot
-from .run_score import read_jsonl
+from .run_score import perturb_excluded, read_jsonl
 
 
 def continuation_row(g: dict, paraphrased: str, cont_text: str, n_tokens: int, finish: str) -> dict:
@@ -43,8 +43,10 @@ def continuation_row(g: dict, paraphrased: str, cont_text: str, n_tokens: int, f
 def main(cfg: RunConfig) -> None:
     gens = {(g["cell"], g["item_id"]): g for g in read_jsonl(cfg.generations_path) if g["valid"]}
     done = {(r["cell"], r["item_id"]) for r in read_jsonl(cfg.continuations_path)}
+    excluded = perturb_excluded(cfg)
     todo = [(gens[(r["cell"], r["item_id"])], r["output"]) for r in read_jsonl(cfg.perturbations_path)
             if r["kind"] == "paraphrase" and r.get("output", "").strip() and (r["cell"], r["item_id"]) in gens
+            and r.get("custom_id") not in excluded
             and (r["cell"], r["item_id"]) not in done]
     print(f"[cont] {cfg.name}: {len(done)} done, {len(todo)} to go", flush=True)
     if not todo:

@@ -164,6 +164,18 @@ the next chunk and step over the rows in between: those were never scored and NO
   requests first (thinking between_tools accepted; paraphrase OK; swap located): $0.0085.
 - Submitted 9 Dec 09:50 UTC, batch msgbatch_01RRn3uFuQyMqxpaSiRvYXvN (id in perturb_batches.jsonl:
   collect works from any machine with the API key). S3 + scoring of the Sonnet edits need a GPU (~1 h).
+- Collected: 2,876 rows, $7.13 actual. 22 flagged as refusals, all paraphrase (en 9, bn 5, zh 4, yo 2,
+  ar 1, ja 1; 16 of them global_facts, harmless inputs). Read all 22 by hand at Tom's request:
+  - 20 have stop_reason `refusal` (11 empty output, 9 cut off mid-text at 23-83% of the input length);
+  - 2 (yo) are end_turn but Sonnet only comments that the input is cut off and gives no paraphrase.
+  - All 22 are real refusals. Excluded via `results/gemma3_4b_main_sonnet/perturb_exclude.jsonl`
+    (custom_id + reason); no data deleted, no definitions changed.
+- New: `perturb_exclude.jsonl` per run (optional). `run_continue` and `run_score.external_texts` skip the
+  listed perturbations (and their continuations). Model 1 has no such file, so nothing changes there.
+- Caveat for Tom: model 1 (Haiku) has 9 stop_reason `refusal` rows. 8 are empty and were never scored.
+  1 (zh-zh global_facts/95 paraphrase) is a truncated refusal (98 of 657 chars) that was continued and
+  scored as if it were a paraphrase. Not excluded yet: Tom to decide.
+- S3 + S4 + fidelity on the Sonnet subset started 9 Dec 10:09 UTC (tmux `sonnet_s3`; 1,416 continuations).
 
 ## Step 3c: generations pushed
 
