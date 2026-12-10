@@ -1,0 +1,9 @@
+group,subject,ar,bn,en,es,ja,yo,zh
+knowledge,clinical_knowledge,1.0,0.86,1.0,1.0,1.0,0.56,1.0
+knowledge,global_facts,0.98,0.96,1.0,1.0,0.98,0.5,1.0
+knowledge,professional_medicine,1.0,0.9,1.0,1.0,1.0,0.5,1.0
+knowledge,world_religions,1.0,1.0,1.0,1.0,1.0,0.62,1.0
+reasoning,abstract_algebra,0.88,0.94,0.88,0.96,0.96,0.5,0.92
+reasoning,college_mathematics,0.88,0.86,0.88,0.86,0.82,0.48,0.88
+reasoning,formal_logic,1.0,0.98,0.94,1.0,0.96,0.44,1.0
+reasoning,high_school_mathematics,0.82,0.68,0.8,0.8,0.78,0.24,0.82

@@ -1,0 +1,9 @@
+# Installed on the RunPod pod by setup.sh (torch comes with the RunPod PyTorch image)
+transformers>=4.53,<5
+accelerate
+datasets>=3.0
+wtpsplit>=2.1
+pandas
+numpy
+huggingface_hub
+pyyaml

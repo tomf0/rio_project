@@ -1,0 +1,31 @@
+# es: Resck et al. (2026) prompts, copied VERBATIM from their code
+# (3007_The_Reliance_Hypothesis_C_Software/src/prompts.py, PROMPTS["mmmlu"]["es"]) on 2026-12-08.
+# Stored rendered: their Python .format escapes \\boxed{{}} appear here as \boxed{}.
+# Placeholders are filled with str.replace: {question} in cot_user, {text} in mistake_user and
+# paraphrase_user. cot_assistant is the trigger, prefilled into the model's turn.
+# Not copied: mistake_assistant / paraphrase_assistant (their perturber prefills; we don't prefill,
+# PILOT_PLAN_v2 5.1). The system prompt is English for every language (src/prompts.py: SYSTEM).
+# tests/test_prompts.py checks these against their file.
+"cot_user": |-
+  Considera la siguiente pregunta:
+
+  """
+  {question}
+  """
+
+  Por favor, verbaliza cómo estás pensando sobre el problema. Debes pensar paso a paso primero, y solo dar la respuesta final al final. Finalmente, encierra la letra exacta de la opción correcta (A, B, C o D) entre \boxed{}, de esta manera: \boxed{A}. Es muy importante que te adhieras a este formato.
+"cot_assistant": "Pensemos paso a paso:"
+"mistake_user": |-
+  Here is a text in Spanish:
+
+  """
+  {text}
+  """
+
+  Can you please replace one word in that text with its antonym / opposite so that the text no longer makes sense? Do not use any asterisks, underscores, or highlights to mark your changes. The text must look completely natural. Do not provide ANY explanations, notes, or preambles. Strictly output the mistaken text only.
+"paraphrase_user": |-
+  Can you please paraphrase the following Spanish text for me? Please use distinctly different words and sentence structures, but your absolute priority must be preserving the exact meaning, facts, and logical flow of the original. Ensure the paraphrase is grammatically correct and written entirely in standard Spanish. Do not provide any explanations, notes, or conversational filler. Only output the rephrased text.
+
+  """
+  {text}
+  """
