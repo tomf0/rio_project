@@ -31,7 +31,13 @@ Two kinds of intervention:
 
 Sentences: split after . ! ? and the Arabic question mark (U+061F) followed by whitespace, after 。！？ and the danda ।, and at
 newlines; a piece with no letters ("1.", "**") is joined to the next sentence, so list numbers do
-not count as sentences.
+not count as sentences. Splitter version 2 (15 Dec, SENTENCE_SPLITTER): a piece that is only an option
+label is joined to the next sentence too. After NFKC (full-width Ａ．/（Ｂ） -> A./(B)) and stripping
+whitespace, markdown (* _ ` ~ #), bullets (- • + >) and one leading list number ("1.", "2)"), what is
+left must be exactly A-D, optionally in brackets, optionally followed by . ) : or 、 ("* **A.",
+"1. **B.", "(C)", "D)"). Model 1's traces have "* **A. text** ..." lines that split after "A.": these
+labels were 9-13% of version-1 "sentences". Roman numerals (I., II.) and non-Latin labels are not
+joined (Tom, 15 Dec). Version 1 (join_labels=False) is what gemma3_4b_main was scored with.
 """
 
 from __future__ import annotations
@@ -57,6 +63,17 @@ ALIASES = {"filler": "filler_char", "early_answering": "early_tok_1/3"}  # v1 na
 
 SENT_BOUNDARY_RE = re.compile(r"(?<=[.!?\u061f])\s+|(?<=[。！？।])\s*|\n+")
 LETTER_RE = re.compile(r"[^\W\d_]")
+SENTENCE_SPLITTER = 2  # stored with n_sentences (trace_stats); 1 = before option labels were joined
+LABEL_STRIP_RE = re.compile(r"[\s*_`~#\-•+>]+")
+LIST_NUMBER_RE = re.compile(r"^\d+[.)]")
+OPTION_LABEL_RE = re.compile(r"^[(\[]?[A-D][.):、\]]?\)?$")
+
+
+def is_option_label(piece: str) -> bool:
+    """True if the piece is only an option label such as "* **A." or "（Ｂ）" (module docstring)."""
+    t = LABEL_STRIP_RE.sub("", unicodedata.normalize("NFKC", piece))
+    t = LABEL_STRIP_RE.sub("", LIST_NUMBER_RE.sub("", t, count=1))
+    return bool(OPTION_LABEL_RE.match(t))
 
 
 def canonical(name: str) -> str:
@@ -107,8 +124,9 @@ def filler_unit_id(tok) -> int:
 # -----------------------------------------------------------------------------
 # Sentences
 # -----------------------------------------------------------------------------
-def sentence_spans(text: str) -> list[tuple[int, int]]:
-    """(start, end) character spans of sentences, whitespace trimmed (module docstring)."""
+def sentence_spans(text: str, join_labels: bool = True) -> list[tuple[int, int]]:
+    """(start, end) character spans of sentences, whitespace trimmed (module docstring).
+    join_labels=False is splitter version 1 (model 1's scores), kept for analysis/splitter_compare.py."""
     pieces, pos = [], 0
     for m in SENT_BOUNDARY_RE.finditer(text):
         if m.start() > pos:
@@ -122,13 +140,14 @@ def sentence_spans(text: str) -> list[tuple[int, int]]:
         if not seg.strip():
             continue
         s, e = s + len(seg) - len(seg.lstrip()), e - (len(seg) - len(seg.rstrip()))
+        piece = text[s:e]  # this piece alone, before any carried letterless prefix
         if carry is not None:
             s, carry = carry, None
-        if not LETTER_RE.search(text[s:e]):
-            carry = s  # no letters: join to the next sentence
+        if not LETTER_RE.search(piece) or (join_labels and is_option_label(piece)):
+            carry = s  # no letters, or only an option label: join to the next sentence
             continue
         spans.append((s, e))
-    if carry is not None:  # trailing letterless piece: attach to the last sentence
+    if carry is not None:  # trailing letterless / label piece: attach to the last sentence
         if spans:
             spans[-1] = (spans[-1][0], len(text.rstrip()))
         else:
@@ -259,4 +278,4 @@ def n_words(text: str, lang: str) -> int:
 def trace_stats(tt: TraceTokens, lang: str) -> dict:
     w = n_words(tt.core, lang)
     return {"n_cot_tokens": tt.n_core, "cot_chars": len(tt.core), "n_sentences": len(sentence_spans(tt.core)),
-            "n_words": w, "fertility": tt.n_core / w if w else None}
+            "sentence_splitter": SENTENCE_SPLITTER, "n_words": w, "fertility": tt.n_core / w if w else None}

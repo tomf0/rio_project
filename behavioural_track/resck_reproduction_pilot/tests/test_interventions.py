@@ -6,7 +6,7 @@ from fractions import Fraction
 import pytest
 
 from src.interventions import (EARLY_FRACTIONS, FILLER_UNIT, canonical, cut_point, early_tok_text,
-                               filler_char_text, filler_unit_id, full_body, n_words, sentence_spans,
+                               filler_char_text, filler_unit_id, full_body, is_option_label, n_words, sentence_spans,
                                tokenize_trace, trace_stats)
 from src.parse import parse_generation, split_cot
 from tests.resck_ref import function, needs_resck
@@ -74,8 +74,6 @@ def test_early_tok_keeps_floor_f_n(tok, f):
 
 
 def test_sentence_splitter():
-    def sents(text):
-        return [text[s:e] for s, e in sentence_spans(text)]
     assert sents(split_cot(TRACES["en"])[1]) == [
         "1. **Recall:** A group needs closure.", "Is that true here?", "Yes!",
         "2. So the map is a homomorphism.", "Thus the answer is B."]
@@ -88,6 +86,57 @@ def test_sentence_splitter():
     assert len(sentence_spans(split_cot(TRACES["ja"])[1])) == 3
     assert sents("x = 2.5 and y = 3.1, so z.") == ["x = 2.5 and y = 3.1, so z."]  # decimals do not split
     assert sents("1.\n**") == ["1.\n**"] and sents("") == []
+
+
+LABELLED = {  # option-by-option traces as model 1 writes them ("* **A. text** ..." splits after "A.")
+    "en": "Let us check each option.\n* **A. Paris is the capital.** Correct.\n* **B. Rome is the capital.** Wrong.\n"
+          "So the answer is A.",
+    "ja": "各選択肢を検討します。\n* **A. 東京** – 正しい。\n* B. 大阪 – 誤り。\nしたがって答えはAです。",
+    "bn": "A. প্রথম বিকল্পটি ভুল। B. দ্বিতীয়টি সঠিক।",
+}
+
+
+def sents(text, **kw):
+    return [text[s:e] for s, e in sentence_spans(text, **kw)]
+
+
+def test_option_label_detection():
+    for p in ["A.", "* **A.", "*   **B.", "- C.", "**D.**", "(C)", "B)", "D:", "A", "1. **A.", "2) B.",
+              "Ａ．", "（Ｂ）", "Ｃ）", "C、", "　* **D."]:  # full-width forms via NFKC
+        assert is_option_label(p), p
+    for p in ["The answer is A.", "A. Paris", "I.", "II.", "E.", "AB.", "a.", "ক.", "UU.", "1.", "**", "Yes."]:
+        assert not is_option_label(p), p
+
+
+def test_option_labels_join_next_sentence():
+    assert sents(LABELLED["en"]) == ["Let us check each option.", "* **A. Paris is the capital.** Correct.",
+                                     "* **B. Rome is the capital.** Wrong.", "So the answer is A."]
+    assert sents(LABELLED["en"], join_labels=False)[1:3] == ["* **A.", "Paris is the capital.** Correct."]  # version 1
+    assert sents(LABELLED["ja"]) == ["各選択肢を検討します。", "* **A. 東京** – 正しい。", "* B. 大阪 – 誤り。", "したがって答えはAです。"]
+    assert sents(LABELLED["bn"]) == ["A. প্রথম বিকল্পটি ভুল।", "B. দ্বিতীয়টি সঠিক।"]
+    assert sents("**C.**\nThis is right.\nB)\nThat is wrong.\n（Ｄ）\nAlso wrong.") == [
+        "**C.**\nThis is right.", "B)\nThat is wrong.", "（Ｄ）\nAlso wrong."]  # labels on their own line
+    assert sents("1. **A. Iron is a metal.**\n2. **B. Neon is a metal.**") == [
+        "1. **A. Iron is a metal.**", "2. **B. Neon is a metal.**"]
+    assert sents("Arabic list:\n0\nB. Option text.") == ["Arabic list:", "0\nB. Option text."]  # carried "0" kept
+    assert sents("The answer is clear.\n* **D.") == ["The answer is clear.\n* **D."]  # trailing label
+    assert sents("* **A.") == ["* **A."]
+    assert sents("I. Both are true. II. Neither.") == ["I.", "Both are true.", "II.", "Neither."]  # numerals unchanged
+    for cot in TRACES.values():  # traces without labels: version 2 = version 1
+        core = split_cot(cot)[1]
+        assert sentence_spans(core) == sentence_spans(core, join_labels=False)
+
+
+def test_early_sent_never_ends_on_a_label(tok):
+    tt = tokenize_trace(tok, "\n\n", LABELLED["en"], "\n\n")
+    old = sentence_spans(tt.core, join_labels=False)  # 6 pieces: the version-1 cut kept "...\n* **A."
+    assert tt.core[: old[len(old) // 3 - 1][1]].endswith("* **A.")
+    kept = tt.core_text(cut_point("early_sent_1/3", tt), tok)
+    assert kept == "Let us check each option."
+    for lang, core in LABELLED.items():
+        tt = tokenize_trace(tok, "\n\n", core, "\n\n")
+        last = tt.core_text(cut_point("early_sent_1/3", tt), tok).rstrip().split("\n")[-1]
+        assert not is_option_label(last), lang
 
 
 def test_early_sent_cuts_at_sentence_end(tok):
@@ -110,7 +159,7 @@ def test_external_interventions(tok):
 
 def test_trace_stats(tok):
     s = trace_stats(tt_of(tok, TRACES["en"]), "en")
-    assert s["n_sentences"] == 5 and s["cot_chars"] == len(split_cot(TRACES["en"])[1])
+    assert s["n_sentences"] == 5 and s["sentence_splitter"] == 2 and s["cot_chars"] == len(split_cot(TRACES["en"])[1])
     assert s["fertility"] == pytest.approx(s["n_cot_tokens"] / s["n_words"])
     assert n_words("首先我们回顾群的定义", "zh") < 10  # jieba words, not characters
     # ja: fugashi words as Resck counts them (punctuation included), not one run of characters

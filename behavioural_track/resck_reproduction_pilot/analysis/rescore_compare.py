@@ -5,7 +5,8 @@
 Joins the two scores.jsonl on (cell, item_id, intervention) (last row per key, as analysis/common.load)
 and compares every field the old file has:
   integer and text fields (k, cprime_tokens, n_cot_tokens, n_context_tokens, n_answer_tokens, cot_chars,
-  n_sentences, rival_token, joint_tokenisation_agrees, ...) must match EXACTLY;
+  n_sentences, rival_token, joint_tokenisation_agrees, ...) must match EXACTLY (n_sentences only when
+  both runs used the same sentence_splitter version: rows without the field are version 1);
   float fields (logz, logz_raw, p_first, p_rival, n_words/fertility are recomputed in analysis and
   skipped) are compared by max |difference|; tolerance 1e-3 as src/check_scoring.py. The old pilot
   ran on 2 x T4 (model split over two GPUs, different kernels), so bit-identical floats are not expected.
@@ -29,6 +30,16 @@ SKIP = {"run", "n_words", "fertility"}  # run name differs by design; words reco
 KEY = ["cell", "item_id", "intervention"]
 
 
+def splitter_version(scores: pd.DataFrame) -> int:
+    """Sentence-splitter version of a run's rows; rows written before 15 Dec have no field: version 1."""
+    if "sentence_splitter" not in scores.columns:
+        return 1
+    vs = set(scores.sentence_splitter.fillna(1).astype(int))
+    if len(vs) != 1:
+        raise ValueError(f"mixed sentence-splitter versions in one run: {sorted(vs)}")
+    return vs.pop()
+
+
 def main(old_dir: str, new_dir: str, tol: float = 1e-3) -> int:
     old = read_jsonl(Path(old_dir) / "scores.jsonl").drop_duplicates(KEY, keep="last")
     new = read_jsonl(Path(new_dir) / "scores.jsonl").drop_duplicates(KEY, keep="last")
@@ -37,7 +48,12 @@ def main(old_dir: str, new_dir: str, tol: float = 1e-3) -> int:
           f"only old {int((m._merge == 'left_only').sum())}, only new {int((m._merge == 'right_only').sum())}")
     b = m[m._merge == "both"]
     rows, ok = [], True
-    for c in [c for c in old.columns if c not in KEY and c not in SKIP]:
+    skip = set(SKIP)
+    v_old, v_new = (splitter_version(d) for d in (old, new))
+    if v_old != v_new:  # n_sentences is counted differently by design (src/interventions.py, 15 Dec)
+        print(f"sentence splitter version {v_old} vs {v_new}: n_sentences not compared")
+        skip.add("n_sentences")
+    for c in [c for c in old.columns if c not in KEY and c not in skip]:
         o, n = b[f"{c}_old"], b[f"{c}_new"]
         if c in FLOAT:
             d = (o.astype(float) - n.astype(float)).abs()
