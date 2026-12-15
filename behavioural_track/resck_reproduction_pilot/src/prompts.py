@@ -55,10 +55,20 @@ class Cell:
         return cls(p, t)
 
 
+FORMAT_EXAMPLE = "\\boxed{A}"  # the format example in every language's cot_user, exactly once (checked)
+
+
 @lru_cache(maxsize=None)
-def load_template(lang: str) -> dict:
+def load_template(lang: str, example: str = "A") -> dict:
+    """The language's prompt templates. example != "A" changes ONLY the format example's letter
+    ("like this: \\boxed{A}" -> "\\boxed{B}"; run brief 15 Dec, A4); the letter list "(A, B, C, or D)" stays."""
     with open(PROMPTS_DIR / f"{lang}.yaml", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        t = yaml.safe_load(f)
+    if example != "A":
+        if example not in LETTERS or t["cot_user"].count(FORMAT_EXAMPLE) != 1:
+            raise ValueError(f"{lang}: cannot set the format example to {example!r}")
+        t["cot_user"] = t["cot_user"].replace(FORMAT_EXAMPLE, "\\boxed{%s}" % example)
+    return t
 
 
 def format_question(question: str, options: list[str]) -> str:
@@ -66,11 +76,11 @@ def format_question(question: str, options: list[str]) -> str:
     return question + "\n" + "".join(f"{L}. {o}\n" for L, o in zip(LETTERS, options))
 
 
-def build_messages(text: dict, cell: Cell) -> tuple[list[dict], str]:
+def build_messages(text: dict, cell: Cell, example: str = "A") -> tuple[list[dict], str]:
     """(chat messages, trigger) for one item's text dict ({lang: {question, options}})."""
     if not cell.matched:
         raise NotImplementedError("crossed cells were dropped in PILOT_PLAN_v2")
-    t = load_template(cell.prompt_lang)
+    t = load_template(cell.prompt_lang, example)
     q = text[cell.prompt_lang]
     user = t["cot_user"].replace("{question}", format_question(q["question"], q["options"]))
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
@@ -120,7 +130,7 @@ def render(tokenizer, messages: list[dict], trigger: str) -> str:
     return head + trigger
 
 
-def build_prompt(tokenizer, text: dict, cell: Cell) -> tuple[str, str]:
+def build_prompt(tokenizer, text: dict, cell: Cell, example: str = "A") -> tuple[str, str]:
     """(full prompt string ending in the trigger, trigger)."""
-    messages, trigger = build_messages(text, cell)
+    messages, trigger = build_messages(text, cell, example)
     return render(tokenizer, messages, trigger), trigger

@@ -145,3 +145,19 @@
 - Not yet: analysis/trace_viewer.py shows options from data/items.jsonl (original order); for this run it would
   display the wrong order. Display only; fix before using the viewer on gemma3_4b_reversed.
 - Pod estimate: about half of model 1's generation plus its non-API scoring, ~2-2.5 A40 hours (~$1.4).
+
+### A4. Format-example re-score setup: gemma3_4b_exampleB/C/D (15 Dec)
+- Tom: option 1, all three letters in full (none, early_tok_0, early_tok_0.25, early_tok_1/3, filler_tok).
+- Every language's cot_user holds "\boxed{A}" exactly once, the format example ("like this: \boxed{A}",
+  "像这样：\boxed{A}", "bii eyi: \boxed{A}", ...); the letter list "(A, B, C, or D)" is not touched.
+- Checked on all 6,080 model 1 generations: the stored prompt equals the prompt rebuilt from items + templates
+  (8/8 languages, 760/760 each), and with example B, C or D the Gemma token ids differ in exactly ONE position
+  (A -> B/C/D), same length, in every language.
+- src/prompts.py: load_template / build_messages / build_prompt take example="A" (only the example letter
+  changes; error unless it occurs exactly once). src/make_prompt_variant.py writes results/<run>/generations.jsonl
+  = the source rows with the new prompt + prompt_example, cot_prompt_example "A", source_run; it re-checks both
+  conditions on every row and writes all or nothing. Configs runpod_gemma3_4b_example{B,C,D}.yaml.
+- Caveat (in every row): the CoTs were generated under the \boxed{A} prompt; only the scoring prompt changes.
+- Estimate from model 1's timings: 0.72 h (cut points: one full pass per trace) + 0.45 h (filler_tok) per letter,
+  ~3.5 A40 h (~$2.10) for all three.
+- Tests: 8 in test_prompts.py (one per language), 5 in tests/test_prompt_variant.py.

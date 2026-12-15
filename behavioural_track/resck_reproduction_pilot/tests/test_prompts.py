@@ -95,3 +95,16 @@ def test_qwen_filler_unit(qwen_tok):
 def test_perturb_escapes_newlines():
     m = perturb_messages("mistake", "sw", "line one\nline two")
     assert "line one\\nline two" in m[0]["content"] and "\n\"\"\"\nline one" in m[0]["content"]
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_format_example_variant_changes_only_the_example(lang):
+    """Run brief 15 Dec, A4: example="B" changes \\boxed{A} -> \\boxed{B} once; nothing else differs."""
+    a = load_template(lang)["cot_user"]
+    for L in "BCD":
+        b = load_template(lang, L)["cot_user"]
+        assert a.count("\\boxed{A}") == 1 and b.count("\\boxed{A}") == 0 and b.count("\\boxed{%s}" % L) == 1
+        assert len(a) == len(b) and [i for i, (x, y) in enumerate(zip(a, b)) if x != y] == [a.index("\\boxed{A}") + 7]
+    assert load_template(lang, "A") == load_template(lang)
+    with pytest.raises(ValueError):
+        load_template(lang, "E")
