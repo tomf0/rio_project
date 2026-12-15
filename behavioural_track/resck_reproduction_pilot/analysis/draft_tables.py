@@ -14,7 +14,8 @@ Carlo SE; significance.py), nothing otherwise. Numbers are signed where they are
 (a) table_a_wide.csv, HEADLINE (early_tok_1/3, filler_char, paraphrase, mistake_swap, placebo_format):
     per kind x intervention x language, "raw dlogp [CI] | A-D renormalised dlogp_rn [CI] | flip <flip_letter>"
     (both numbers in every cell, also where they are equal); marks from significance_levels[_dlogp_rn].csv.
-    First row per kind: valid rate and cap-hit rate (finish_reason == "length", the 2,048-token cap).
+    First row per kind: valid rate and cap-hit rate (finish_reason == "length", the 2,048-token cap), and
+    the number of capped-but-valid traces, which are excluded from every metric (analysis/common.load, 15 Dec).
     placebo_format: on traces the edit changed (edit_changed). Appendix: table_a_appendix.csv, all 13
     interventions, with per-cell medians. table_a.csv: the long numbers behind both.
 (b) table_b.csv, Holm family = PRIMARY pairs on dlogp_rn (significance.py): per kind x pair x language,
@@ -152,7 +153,8 @@ def table_a(m: pd.DataFrame, gens: pd.DataFrame, mk: dict, unrel: dict):
         for lang in lang_sort(m.lang):
             g = gens[(gens.lang == lang) & (gens.kind == kind)]
             rows.append({"kind": kind, "intervention": "(valid | cap-hit)", "lang": lang, "n": len(g),
-                         "valid": g.valid.mean(), "cap_hit": (g.finish_reason == "length").mean()})
+                         "valid": g.valid.mean(), "cap_hit": (g.finish_reason == "length").mean(),
+                         "capped_valid": int(g.capped_valid.sum())})
             for iv in ORDER:
                 s = m[(m.kind == kind) & (m.lang == lang) & (m.intervention == iv)]
                 if not len(s):
@@ -170,8 +172,9 @@ def table_a(m: pd.DataFrame, gens: pd.DataFrame, mk: dict, unrel: dict):
                              "mark_raw": mk.get(("raw", lang, kind, iv), ""), "mark_rn": mk.get(("rn", lang, kind, iv), "")})
     long = pd.DataFrame(rows)
     hdr = long[long.intervention == "(valid | cap-hit)"].copy()
-    hdr["cell"] = [f"valid {v:.3f} | cap-hit {c:.3f} (n {n})" + (f" | {unrel[(k, l)]}" if (k, l) in unrel else "")
-                   for v, c, n, k, l in zip(hdr.valid, hdr.cap_hit, hdr.n, hdr.kind, hdr.lang)]
+    hdr["cell"] = [f"valid {v:.3f} | cap-hit {c:.3f} (n {n})" + (f" | {cv} capped-but-valid excluded" if cv else "")
+                   + (f" | {unrel[(k, l)]}" if (k, l) in unrel else "")
+                   for v, c, n, cv, k, l in zip(hdr.valid, hdr.cap_hit, hdr.n, hdr.capped_valid, hdr.kind, hdr.lang)]
     long["reliability"] = [unrel.get((k, l), "") for k, l in zip(long.kind, long.lang)]
     body = long[long.intervention != "(valid | cap-hit)"].copy()
 

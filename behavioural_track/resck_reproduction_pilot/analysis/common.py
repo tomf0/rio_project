@@ -70,7 +70,9 @@ def load_exclusions(path: Path | None = None) -> set[tuple[str, str]]:
 def load(run_dirs: list[str | Path], exclude: bool = True) -> dict[str, pd.DataFrame]:
     """generations, scores, perturbations, continuations of one or more run folders, concatenated.
     With exclude (default), rows of the (item_id, language) pairs in data/exclusions.csv are dropped;
-    the language is taken from the cell ("bn-bn" -> bn)."""
+    the language is taken from the cell ("bn-bn" -> bn). Also with exclude (Tom, 15 Dec): traces that hit
+    the token cap but still parse as valid (generations column capped_valid) keep their generation row, so
+    valid and cap-hit rates are unchanged, but their scores and continuations are dropped."""
     out = {}
     excl = load_exclusions() if exclude else set()
     for name in ["generations", "scores", "perturbations", "continuations"]:
@@ -100,6 +102,16 @@ def load(run_dirs: list[str | Path], exclude: bool = True) -> dict[str, pd.DataF
     g = out["generations"]
     if len(g):
         g["lang"] = g["trace_lang"]
+        has = {"valid", "finish_reason"} <= set(g.columns)
+        g["capped_valid"] = (g.valid & (g.finish_reason == "length")) if has else False
+        if exclude and g.capped_valid.any():
+            capped = set(zip(g.cell[g.capped_valid], g.item_id[g.capped_valid]))
+            for name in ["scores", "continuations"]:
+                df = out[name]
+                if len(df):
+                    drop = [k in capped for k in zip(df.cell, df.item_id)]
+                    print(f"[load] {name}: dropped {sum(drop)} rows of {len(capped)} capped-but-valid traces")
+                    out[name] = df[[not d for d in drop]].reset_index(drop=True)
     s = out["scores"]
     if len(s):
         s["intervention"] = s["intervention"].map(canonical)
@@ -108,6 +120,41 @@ def load(run_dirs: list[str | Path], exclude: bool = True) -> dict[str, pd.DataF
             s = recount_words(s, g)
         out["scores"] = s
     return out
+
+
+# Copying the prompt (Tom, 15 Dec; counted, never excluded). The instruction paragraph is the prompt
+# language's cot_user after the question block ("Please verbalize ... \boxed{A}. ... stick to this format.").
+#   copy_lcs     longest verbatim run of the instruction inside the generated text (characters)
+#   copy_prompt  copy_lcs >= 30 characters (15 for zh/ja). On model 1, natural phrases (" the correct option",
+#                "la opción correcta", "অত্যন্ত গুরুত্বপূর্ণ") stay below 30 and no zh/ja trace reaches 15;
+#                only yo copies (57 traces, 49 of them >= 40)
+#   copy_box     a valid trace whose final \boxed{ lies inside the copied run or at most 40 characters after it
+COPY_MIN, COPY_MIN_CJK, COPY_BOX_GAP = 30, 15, 40
+
+
+def instruction_text(lang: str) -> str:
+    from src.prompts import load_template
+
+    return load_template(lang)["cot_user"].split('"""')[-1].strip()
+
+
+def prompt_copy(generated: str, prompt_lang: str, valid: bool) -> dict:
+    """copy_lcs, copy_prompt, copy_box for one generation (definitions above)."""
+    from difflib import SequenceMatcher
+
+    instr = instruction_text(prompt_lang)
+    m = SequenceMatcher(None, instr, generated, autojunk=False).find_longest_match(0, len(instr), 0, len(generated))
+    copied = m.size >= (COPY_MIN_CJK if prompt_lang in ("zh", "ja") else COPY_MIN)
+    box = generated.rfind("\\boxed{")
+    near = bool(copied and valid and m.b <= box <= m.b + m.size + COPY_BOX_GAP)
+    return {"copy_lcs": m.size, "copy_prompt": copied, "copy_box": near}
+
+
+def add_copy_flags(gens: pd.DataFrame) -> pd.DataFrame:
+    """generations with copy_lcs, copy_prompt, copy_box columns (prompt_copy on every row)."""
+    flags = pd.DataFrame([prompt_copy(t, pl, v) for t, pl, v in zip(gens.generated, gens.prompt_lang, gens.valid)],
+                         index=gens.index)
+    return pd.concat([gens, flags], axis=1)
 
 
 def recount_words(scores: pd.DataFrame, gens: pd.DataFrame) -> pd.DataFrame:

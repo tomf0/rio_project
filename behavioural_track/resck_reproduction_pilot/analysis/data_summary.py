@@ -18,8 +18,14 @@ From scores.jsonl (intervention none, if scored):
   letter_mass   P(A)+P(B)+P(C)+P(D) at the first answer position after the full CoT: mean, median
   mass<0.5      share with letter mass below 0.5
   and, per intervention, the mean letter mass (where the format leaks).
+Flags (Tom, 15 Dec; analysis/common.py): capped_valid = valid but hit max_new_tokens (count; their
+scores are excluded by load), copy_prompt / copy_prompt_valid / copy_box = traces that copy the prompt's
+instruction (counts only, never excluded).
+Copy sensitivity: for every language with copy-flagged valid traces, the headline numbers per kind with
+and without them (n, acc, answer-A share, letter mass after the full CoT, and per headline intervention
+the mean raw / renormalised dlogp and flip_letter).
 From skipped.jsonl: unique (cell, item, intervention) skips per language x intervention x reason.
-Writes <run>/analysis/data_summary.csv, letter_mass_by_intervention.csv, skips.csv.
+Writes <run>/analysis/data_summary.csv, copy_sensitivity.csv, letter_mass_by_intervention.csv, skips.csv.
 """
 
 from __future__ import annotations
@@ -31,7 +37,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from analysis.common import lang_sort, load, read_jsonl
+from analysis.common import add_copy_flags, lang_sort, load, metrics, read_jsonl
 from src.langid import language_profile
 from src.parse import split_cot, to_letter
 
@@ -50,6 +56,44 @@ def answer_format(answer: str) -> str:
     return "other_letter"
 
 
+HEADLINE = ["early_tok_1/3", "filler_char", "paraphrase", "mistake_swap", "placebo_format"]  # = draft_tables
+
+
+def copy_sensitivity(g: pd.DataFrame, s: pd.DataFrame, out: Path) -> None:
+    """Headline numbers with and without copy-flagged valid traces, per language that has any."""
+    m = metrics(s) if len(s) else pd.DataFrame()
+    flagged = set(zip(g.cell[g.valid & g.copy_prompt], g.item_id[g.valid & g.copy_prompt]))
+    rows = []
+    for lang in lang_sort(g.lang[g.valid & g.copy_prompt].unique()):
+        for kind in sorted(g.kind.unique()):
+            for subset in ("all valid", "without copy_prompt"):
+                gv = g[g.valid & (g.lang == lang) & (g.kind == kind)]
+                ml = m[(m.lang == lang) & (m.kind == kind)] if len(m) else m
+                if subset != "all valid":
+                    gv = gv[~gv.copy_prompt]
+                    ml = ml[np.array([k not in flagged for k in zip(ml.cell, ml.item_id)])] if len(ml) else ml
+                r = {"lang": lang, "kind": kind, "subset": subset, "n_valid": len(gv), "acc": gv.correct.mean(),
+                     "answer_A": (gv.letter == "A").mean(), "gold_A": (gv.gold == "A").mean()}
+                keys = set(zip(gv.cell, gv.item_id))
+                b = s[(s.intervention == "none") & np.array([k in keys for k in zip(s.cell, s.item_id)])] if len(s) else s
+                if len(b) and "letter_mass" in b:
+                    r["letter_mass_none"] = b.letter_mass.mean()
+                for iv in HEADLINE:
+                    x = ml[ml.intervention == iv] if len(ml) else ml
+                    if len(x):
+                        r[f"{iv} dlogp"] = x.dlogp.mean()
+                        if "dlogp_rn" in x:
+                            r[f"{iv} dlogp_rn"], r[f"{iv} flip_letter"] = x.dlogp_rn.mean(), x.flip_letter.mean()
+                rows.append(r)
+    if not rows:
+        print("\n== Copy sensitivity: no copy-flagged valid traces")
+        return
+    T = pd.DataFrame(rows)
+    print("\n== Copy sensitivity: headline numbers with and without copy-flagged valid traces\n")
+    print(T.set_index(["lang", "kind", "subset"]).T.to_string())
+    T.to_csv(out / "copy_sensitivity.csv", index=False)
+
+
 def main(run_dir: str, *flags: str) -> None:
     d = Path(run_dir)
     data = load([d], exclude="--no-exclude" not in flags)
@@ -58,6 +102,7 @@ def main(run_dir: str, *flags: str) -> None:
         sys.exit(f"no generations in {d}")
     out = d / "analysis"
     out.mkdir(parents=True, exist_ok=True)
+    g = add_copy_flags(g)
     v = g[g.valid].copy()
     prof = [language_profile(split_cot(c)[1], lang) for c, lang in zip(v.cot, v.lang)]
     v["comply"] = [p["target_frac"] for p in prof]
@@ -71,7 +116,9 @@ def main(run_dir: str, *flags: str) -> None:
         r = {"lang": lang, "n": len(gl), "valid": gl.valid.mean(), "runaway": (gl.finish_reason == "length").mean(),
              "acc": gl.correct.mean(), "comply_mean": c.mean(), "comply_median": c.median(),
              "comply_lt_0.9": (c < 0.9).mean(), "lead_off": vl.lead_off.mean(),
-             "gen_tokens_mean": gl.n_tokens.mean()}
+             "gen_tokens_mean": gl.n_tokens.mean(), "capped_valid": int(gl.capped_valid.sum()),
+             "copy_prompt": int(gl.copy_prompt.sum()), "copy_prompt_valid": int(vl.copy_prompt.sum()),
+             "copy_box": int(vl.copy_box.sum())}
         for f in ("bare", "fullwidth", "other_letter", "nonletter"):
             r[f"ans_{f}"] = (vl.fmt == f).mean() if len(vl) else np.nan
         r["nonletter_examples"] = " | ".join(repr(a)[:30] for a in vl[vl.fmt != "bare"].answer.head(8))
@@ -90,6 +137,7 @@ def main(run_dir: str, *flags: str) -> None:
         if ex:
             print(f"  {lang}: {ex}")
     T.to_csv(out / "data_summary.csv")
+    copy_sensitivity(g, s, out)
     if len(s) and "letter_mass" in s:
         lm = s.pivot_table(index="intervention", columns="lang", values="letter_mass", aggfunc="mean")
         lm = lm[lang_sort(lm.columns)]

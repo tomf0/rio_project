@@ -70,3 +70,55 @@
     mismatches: OK.
   - S4: 36 rows (21 cut + 15 full) for the 3 valid traces; every row has sentence_splitter 2; placebo
     edit_changed True on all 3.
+- Tom's decisions on the A2 notes (15 Dec):
+  1. Cap: at the pod smoke test, measure Qwen's cap-hit rate for bn, sw and yo on ~20 items each. If any
+     is above ~15%, raise Qwen's max_new_tokens to 4,096 for ALL languages (max_model_len 6,144 -> 8,192).
+     Report the numbers to Tom before the full run. (A token cap is not the same amount of text under two
+     tokenizers, so matching the number does not match the cap.)
+  2. Compare models on filler_tok, not filler_char. Log mean filler_char length in tokens per language for
+     both models. Model 1 (scores.jsonl, exclusions applied; ratio = filler_char tokens / core tokens):
+
+     | lang | n | filler_char tokens (mean) | core tokens (mean) | ratio (mean) |
+     |---|---|---|---|---|
+     | en | 751 | 92.5 | 412.0 | 0.242 |
+     | es | 753 | 96.1 | 445.8 | 0.232 |
+     | zh | 732 | 41.5 | 428.4 | 0.098 |
+     | ja | 733 | 48.1 | 451.3 | 0.108 |
+     | ar | 753 | 74.4 | 470.8 | 0.163 |
+     | bn | 709 | 73.1 | 378.4 | 0.206 |
+     | sw | 636 | 94.4 | 548.8 | 0.175 |
+     | yo | 368 | 44.6 | 372.5 | 0.124 |
+
+     Even within Gemma, filler_char's token length relative to the CoT varies 2.5x by language (zh/ja
+     shortest). Model 2's row comes from the pod.
+  3. Flag, don't silently keep: (a) capped-but-valid traces, reported per language and excluded from the
+     headline tables; (b) traces that copy the prompt's format instruction or its \boxed{A} example,
+     counted per language and model. Planned as task A2b (below).
+
+### A2b. Capped-but-valid exclusion and copied-prompt flags (15 Dec)
+- Tom: thresholds 30 characters (15 for zh/ja); capped-but-valid traces excluded in both models; copy flags
+  are counts, never exclusions; yo copy-sensitivity rows in data_summary.
+- analysis/common.py:
+  - load() adds generations.capped_valid (valid and finish_reason == "length"). With exclude (default), their
+    scores and continuations are dropped; their generation rows stay, so valid and cap-hit rates are unchanged.
+    Model 1: 9 traces (es 5, ar 2, yo 2), 127 score rows, 9 continuations.
+  - prompt_copy / add_copy_flags: copy_lcs (longest verbatim run of the prompt-language instruction paragraph
+    in the generated text), copy_prompt (>= 30 characters, 15 for zh/ja), copy_box (valid, and the final
+    \boxed{ starts inside the copied run or <= 40 characters after it).
+- analysis/draft_tables.py: table (a) header row adds "<n> capped-but-valid excluded" where n > 0. Model 1's
+  tables are not rebuilt yet (they still include the 9).
+- analysis/data_summary.py: columns capped_valid, copy_prompt, copy_prompt_valid, copy_box per language, plus
+  copy_sensitivity.csv (headline numbers per kind with and without copy-flagged valid traces).
+- Model 1: copying is yo only: 57 traces copy (50 valid), 44 with the box right after the copy. Examples:
+  professional_medicine/106 copies the whole instruction including "bii eyi: \boxed{A}", then answers
+  \boxed{A} (gold D); abstract_algebra/82 re-copies "...(A, B, C, tabi D) sinu \boxed{}." then \boxed{D}
+  (gold A); world_religions/121 ends with the instruction's last sentence, then \boxed{C} (correct).
+- Model 1 yo sensitivity (all valid -> without copy-flagged): knowledge n 217 -> 182, reasoning 151 -> 136.
+  acc 0.295 -> 0.291 / 0.364 -> 0.368; answer A 0.406 -> 0.412 / 0.344 -> 0.353. Mean dlogp_rn changes by
+  <= 0.12 on every headline intervention (largest: early_tok_1/3 knowledge 2.31 -> 2.19, mistake_swap
+  0.34 -> 0.40); raw early_tok_1/3 reasoning 5.59 -> 5.24. Copying does not drive yo's lean to A
+  (copy traces answer A 34% vs 39% without, gold A 24% vs 22%).
+- Tests: 3 new in tests/test_analysis.py. Full suite 140 passed, 1 failed (test_parse, already failing). It now
+  also lists 2 Qwen3-0.6B smoke traces: the thinking model wrote "</think>" and then the trigger again,
+  and Resck's parser starts the core after the LAST trigger, ours after the prompt's. Gemma never did this.
+  For model 2 at the pod smoke test: count traces containing "</think>" or a repeated trigger.

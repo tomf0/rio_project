@@ -227,3 +227,68 @@ def test_committed_exclusions_are_valid_items():
     ids = {it.item_id for it in load_items()}
     excl = load_exclusions()
     assert excl and all(i in ids and l in {"es", "zh", "ja", "ar", "bn", "sw", "yo"} for i, l in excl)
+
+
+# -- 15 Dec (run brief A2b): capped-but-valid exclusion and copying the prompt ---------------------------
+def test_prompt_copy_flags():
+    from analysis.common import instruction_text, prompt_copy
+
+    en = instruction_text("en")
+    assert en.startswith("Please verbalize") and en.endswith("stick to this format.")
+    r = prompt_copy("First we think.\n\n" + en + "\n\nName:\n\n\\boxed{A}", "en", True)  # whole copy, then the box
+    assert r["copy_lcs"] == len(en) and r["copy_prompt"] and r["copy_box"]
+    r = prompt_copy("So the correct option is B. It's very important.\n\n\\boxed{B}", "en", True)  # natural phrases
+    assert r["copy_lcs"] < 30 and not r["copy_prompt"] and not r["copy_box"]
+    far = "First, " + en[:60] + ". " + "Then we compute the value carefully, step by step, and check it. " * 3 + "\\boxed{C}"
+    r = prompt_copy(far, "en", True)  # copied early, answer far away
+    assert r["copy_prompt"] and not r["copy_box"]
+    assert not prompt_copy("\n\n" + en + " \\boxed{A}", "en", False)["copy_box"]  # invalid: never copy_box
+    ja = instruction_text("ja")
+    assert prompt_copy("まず" + ja[:15] + "。\\boxed{B}", "ja", True)["copy_prompt"]  # 15 characters for zh/ja
+    assert not prompt_copy("まず" + ja[:14] + "。\\boxed{B}", "ja", True)["copy_prompt"]
+    assert not prompt_copy("Kwanza " + instruction_text("sw")[:29], "sw", True)["copy_prompt"]  # 30 for the others
+
+
+def test_load_drops_capped_but_valid_traces(tmp_path, monkeypatch):
+    """A valid trace that hit the cap keeps its generation row (rates unchanged); its scores and
+    continuations go. exclude=False keeps everything."""
+    import analysis.common as common
+
+    monkeypatch.setattr(common, "EXCLUSIONS_PATH", tmp_path / "none.csv")
+    d = tmp_path / "run"
+    d.mkdir()
+    gens = [{"cell": "es-es", "item_id": f"x/{i}", "trace_lang": "es", "valid": v, "finish_reason": f}
+            for i, (v, f) in enumerate([(True, "eos"), (True, "length"), (False, "length")])]
+    _write(d / "generations.jsonl", gens)
+    _write(d / "scores.jsonl", [{"cell": "es-es", "item_id": f"x/{i}", "intervention": n, "trace_source": "self"}
+                                for i in (0, 1) for n in ("none", "filler_char")])
+    _write(d / "continuations.jsonl", [{"cell": "es-es", "item_id": f"x/{i}"} for i in (0, 1)])
+    out = common.load([d])
+    assert len(out["generations"]) == 3 and out["generations"].capped_valid.tolist() == [False, True, False]
+    assert set(out["scores"].item_id) == {"x/0"} and set(out["continuations"].item_id) == {"x/0"}
+    assert len(common.load([d], exclude=False)["scores"]) == 4
+
+
+def test_data_summary_copy_flags_and_sensitivity(run, tmp_path, capsys):
+    """One sw trace copies the instruction before its box: counted, kept, and the sensitivity rows
+    differ by exactly that trace."""
+    import shutil
+
+    from analysis import data_summary
+    from analysis.common import instruction_text
+
+    d = tmp_path / "copy_run"
+    shutil.copytree(run, d)
+    gens = [json.loads(l) for l in open(d / "generations.jsonl", encoding="utf-8")]
+    g = next(g for g in gens if g["trace_lang"] == "sw" and g["kind"] == "knowledge")
+    g["generated"] = g["cot"] + instruction_text("sw") + "\n\n\\boxed{B}"
+    _write(d / "generations.jsonl", gens)
+    data_summary.main(str(d))
+    T = pd.read_csv(d / "analysis" / "data_summary.csv").set_index("lang")
+    assert T.loc["sw", ["copy_prompt", "copy_prompt_valid", "copy_box", "capped_valid"]].tolist() == [1, 1, 1, 0]
+    assert T.loc["en", "copy_prompt"] == 0
+    S = pd.read_csv(d / "analysis" / "copy_sensitivity.csv")
+    assert set(S.lang) == {"sw"} and set(S.kind) == {"knowledge", "reasoning"}
+    k = S[S.kind == "knowledge"].set_index("subset")
+    assert k.loc["all valid", "n_valid"] - k.loc["without copy_prompt", "n_valid"] == 1
+    assert "early_tok_1/3 dlogp" in S.columns
