@@ -47,8 +47,10 @@ def test_filler_preserves_length():
 # --- Resck's boundaries and a comparison with his parser (PILOT_PLAN_v2 5.5) -----------------
 import glob
 import json
+from collections import Counter
 
 import pytest
+import yaml
 
 from src.parse import split_cot
 from tests.resck_ref import function, needs_resck
@@ -94,17 +96,36 @@ def test_known_disagreements_with_resck_parser(g, ours_ans, resck_ans):
     assert oc == rc and oa == ours_ans and ra == resck_ans
 
 
+TRIGGERS = [yaml.safe_load(open(f, encoding="utf-8"))["cot_assistant"] for f in sorted(glob.glob("prompts/*.yaml"))]
+
+
+def _known_difference(generated: str, ours_ans: str, resck_ans: str) -> str | None:
+    """The two documented differences (test_known_disagreements_with_resck_parser and run brief 15 Dec):
+    nested braces in the box (his regex stops at the first "}"), and a generation that writes the trigger
+    again (his parser starts after the LAST trigger, ours after the prefill; Qwen3-0.6B smoke rows)."""
+    if "{" in ours_ans and ours_ans.startswith(resck_ans):
+        return "nested braces"
+    if any(t in generated for t in TRIGGERS):
+        return "trigger repeated"
+    return None
+
+
 @needs_resck
 def test_resck_parser_on_recorded_generations(capsys):
     """On every generations.jsonl under results/: cores must agree; answers may differ only by
-    Resck's stripping. Disagreements are printed (run with -s)."""
+    Resck's stripping, apart from the two known differences above (counted and printed; run with -s)."""
     rows = [json.loads(l) for f in glob.glob("results/*/generations.jsonl") for l in open(f, encoding="utf-8")]
     if not rows:
         pytest.skip("no recorded generations")
-    bad = []
+    bad, known = [], Counter()
     for r in rows:
         (oc, oa), (rc, ra) = _ours(r["generated"]), _resck(r["generated"])
         if parse_generation(r["generated"]).valid and (oc != rc or oa.strip().rstrip(".。 \n") != ra):
-            bad.append((r["cell"], r["item_id"], oa, ra))
-    print(f"parser comparison: {len(rows)} generations, {len(bad)} disagreements: {bad[:5]}")
+            why = _known_difference(r["generated"], oa, ra)
+            if why:
+                known[why] += 1
+            else:
+                bad.append((r["cell"], r["item_id"], oa, ra))
+    print(f"parser comparison: {len(rows)} generations, known differences {dict(known)}, "
+          f"{len(bad)} other disagreements: {bad[:5]}")
     assert not bad

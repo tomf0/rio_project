@@ -198,3 +198,47 @@
 ### Phase B order (Tom, 15 Dec)
 smoke tests -> A7 match13 -> A3 reversed -> A2 Qwen3-4B -> A4 example B/C/D -> A6 christine_bf16 -> A5
 regen_placebo, all unsupervised under scripts/run_overnight.sh (brief, Phase B).
+
+### Overnight script: scripts/run_overnight.sh (15 Dec, before the pod)
+- `--check` preflight (foreground; keys checked for presence only), `--start` (preflight, then itself as `--run` under
+  setsid + nohup), `--run`. Results in $OUT/results (OUT default /workspace/tom/overnight_15dec; src/config.py
+  RESULTS_DIR from RIO_RESULTS_DIR; also make_prompt_variant, christine_adapter, make_subset), logs in $OUT/logs.
+- Smoke tests first (2 valid traces per language; copied runs from analysis.overnight_checks subset; reversed: 8 items
+  per language; Qwen: 24 items per language at 2,048 -> cap decision, then 2 per language scored), each with a time
+  limit (1 h; Qwen 1.5 h). A failed smoke test skips its job (exampleC/D share exampleB's). Jobs then run in Tom's
+  order through scripts/run_pipeline.sh (new: SKIP_S1=1 for copied runs; exit 2 if the scoring check fails, 1 if a
+  scoring or S3 stage fails), each with a time limit min(budget, time left before the hard stop - 0.4 h).
+- Stops: EXIT trap, watchdog (no log written for 45 min), hard stop 22 h after launch; each writes SUMMARY.md (once)
+  then `runpodctl pod stop $RUNPOD_POD_ID` (fallbacks: old `runpodctl stop pod`, REST v2 with the pod's own key).
+  SUMMARY.md is rewritten after every job: statuses, Qwen cap numbers, per-job headline counts, sha256 of every
+  result file. ALL_DONE marker when every job has been tried. A relaunch keeps finished jobs and retries the rest.
+- Tested on the Mac (tests/test_overnight.py, /bin/bash 3.2, DRY_RUN=1 prints the stop): EXIT trap with a job that
+  errors and one whose smoke test fails (both skipped and logged, the run continues); watchdog on a silent job (stops
+  in ~4 s with WATCHDOG_S=3, names the job in SUMMARY.md, starts nothing after); hard stop; not enough time left;
+  relaunch; the real stop command with a fake runpodctl (new syntax, and fallback to the old one). The CPU steps of
+  the smoke tests (subset, variants A/B, kit unzip + adapter, config overrides) ran on the Mac with the script's
+  arguments into a scratch folder.
+- Cap rule caveat: at 2,048 model 1 itself hit the cap in sw 15.5% and yo 51.6% (mostly repetition loops); model 1's
+  texts re-tokenised for Qwen reach 2,048 in bn 44/760, sw 118, yo 324. So the > 15% rule is likely to fire on yo
+  loops rather than bn length. Implemented as Tom specified; flagged to Tom.
+- regen_placebo coverage on model 1: 5,066 / 5,452 uncapped valid traces have a prefix the edit changes
+  (en 627/751, es 675/749, zh 725/740, ja 706/734, ar 700/752, bn 703/718, sw 602/642, yo 328/366).
+- tests/test_parse.py: the recorded-generations comparison now counts the two documented differences (nested braces:
+  4; trigger written again: 2, Qwen3-0.6B smoke rows) and fails on anything else. Full suite: 181 passed.
+
+Estimates (A40 at $0.59/h; scaled from model 1's stage times: generation 1.38 h, cut scoring 0.93 h, filler and
+placebo scoring 2.27 h, S3 0.66 h, perturbation scoring 0.94 h; Qwen tokens x1.24 overall, bn x3.0):
+
+| step | hours | pod $ | API $ |
+|---|---|---|---|
+| setup by hand (venv, installs, model downloads) | 0.3 | 0.18 | |
+| smoke tests (6) incl. Qwen cap check | 0.8 | 0.47 | |
+| A7 match13 | 1.0 | 0.59 | |
+| A3 reversed (en ja bn sw) | 2.3 | 1.36 | |
+| A2 qwen3_4b_main (2,048: ~8.5 h; 4,096: ~10 h; Qwen's verbosity unknown) | 8.5-14 | 5.0-8.3 | ~2 |
+| A4 exampleB/C/D (1.4 h each) | 4.2 | 2.48 | |
+| A6 christine_bf16 (bf16, 2,800 traces, cap 1,024) | 1.5 | 0.89 | ~0.6 |
+| A5 regen_placebo (5,066 continuations) | 1.3 | 0.77 | |
+| total | ~20-21 (cap: 22 h) | ~12-13 | ~2.6 |
+
+If Qwen runs long, the hard stop cuts the last jobs (A5, then A6): they are resumable in a short second session.

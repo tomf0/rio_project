@@ -143,7 +143,7 @@ def test_swap_requests_only_when_listed_and_with_a_schema(tmp_path, monkeypatch,
     from src.config import RunConfig
     from src.run_perturb import build_requests
 
-    monkeypatch.setattr("src.config.PILOT_DIR", tmp_path)
+    monkeypatch.setattr("src.config.RESULTS_DIR", tmp_path / "results")
     gen = {"cell": "en-en", "item_id": "x/1", "valid": True, "trace_lang": "en", "cot": "\n\nThe rate increases. So B.\n\n"}
     for extra in ([], ["mistake_swap"]):
         cfg = RunConfig.from_yaml("config/local_gemma3_1b_v2.yaml", ["name=t", f"interventions={['mistake', 'paraphrase'] + extra}"])

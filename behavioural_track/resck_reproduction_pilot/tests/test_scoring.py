@@ -180,7 +180,7 @@ def run_env(tiny, tok, tmp_path, monkeypatch):
     import src.score
     from src.config import RunConfig
 
-    monkeypatch.setattr(src.config, "PILOT_DIR", tmp_path)
+    monkeypatch.setattr(src.config, "RESULTS_DIR", tmp_path / "results")
     monkeypatch.setattr(src.score, "load_scoring_model", lambda model_id, dtype: (tiny.model, tok))
     cfg = RunConfig(name="t", model="tiny", backend="hf", dtype="float32", cells=["en-en", "sw-sw"], interventions=NEW)
     cfg.run_dir.mkdir(parents=True)

@@ -35,7 +35,7 @@ def test_main_writes_overlong_prompts_as_invalid(tmp_path, monkeypatch, tok):
             return [Generation(text=" so \\boxed{B}", n_tokens=5, finish_reason="eos") for _ in prompts]
 
     monkeypatch.setattr(run_continue, "make_backend", lambda gcfg: Fake())
-    monkeypatch.setattr("src.config.PILOT_DIR", tmp_path)  # results go to tmp_path/results/t
+    monkeypatch.setattr("src.config.RESULTS_DIR", tmp_path / "results")  # results go to tmp_path/results/t
     cfg = RunConfig.from_yaml("config/local_gemma3_1b_v2.yaml", ["name=t", "max_model_len=400"])
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
     gens = [{"cell": "en-en", "item_id": i, "valid": True, "trace_lang": "en", "letter": "B",
@@ -74,7 +74,7 @@ def test_regen_placebo_continues_the_edited_prefix(tmp_path, monkeypatch, tok):
             return [Generation(text=" Done.\n\n\\boxed{B}", n_tokens=5, finish_reason="eos") for _ in prompts]
 
     monkeypatch.setattr(run_continue, "make_backend", lambda gcfg: Fake())
-    monkeypatch.setattr("src.config.PILOT_DIR", tmp_path)
+    monkeypatch.setattr("src.config.RESULTS_DIR", tmp_path / "results")
     monkeypatch.setattr("transformers.AutoTokenizer.from_pretrained", lambda *a, **k: tok)
     cfg = RunConfig.from_yaml("config/local_gemma3_1b_v2.yaml", ["name=t", "interventions=[regen_placebo, paraphrase]"])
     cfg.run_dir.mkdir(parents=True, exist_ok=True)

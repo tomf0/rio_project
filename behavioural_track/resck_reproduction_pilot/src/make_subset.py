@@ -18,7 +18,7 @@ import random
 import sys
 from pathlib import Path
 
-PILOT_DIR = Path(__file__).resolve().parents[1]
+from .config import PILOT_DIR, RESULTS_DIR
 
 
 def main(source: str, name: str, *opts: str) -> None:
@@ -30,7 +30,7 @@ def main(source: str, name: str, *opts: str) -> None:
         by_sub.setdefault(it["subtask"], []).append(it["item_id"])
     rng = random.Random(seed)
     chosen = sorted(i for sub in sorted(by_sub) for i in rng.sample(sorted(by_sub[sub]), per))
-    out = PILOT_DIR / "results" / name
+    out = RESULTS_DIR / name
     out.mkdir(parents=True, exist_ok=True)
     if (out / "generations.jsonl").exists():
         sys.exit(f"{out}/generations.jsonl exists; not overwriting")

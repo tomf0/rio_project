@@ -44,7 +44,7 @@ def test_variant_refuses_a_prompt_that_does_not_rebuild(tok):
 def test_main_writes_all_or_nothing(tok, tmp_path, monkeypatch):
     from src import make_prompt_variant
 
-    monkeypatch.setattr("src.config.PILOT_DIR", tmp_path)
+    monkeypatch.setattr("src.config.RESULTS_DIR", tmp_path / "results")
     src = tmp_path / "results" / "gemma3_4b_main"
     src.mkdir(parents=True)
     (src / "generations.jsonl").write_text("".join(json.dumps(r) + "\n" for r in _rows(tok, 2)))

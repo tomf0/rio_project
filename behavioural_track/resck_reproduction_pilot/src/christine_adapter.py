@@ -87,7 +87,7 @@ def adapt(kit: Path, tok, run: str) -> tuple[list[dict], dict]:
 def main(kit_dir: str, run: str) -> None:
     from transformers import AutoTokenizer
 
-    dest = config.PILOT_DIR / "results" / run / "generations.jsonl"
+    dest = config.RESULTS_DIR / run / "generations.jsonl"
     if dest.exists():
         print(f"[christine] {dest} exists: nothing to do")
         return

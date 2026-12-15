@@ -76,7 +76,7 @@ def test_run_generate_writes_reversed_rows(tmp_path, monkeypatch, tok):
             return [Generation(text="\n\nSo D.\n\n\\boxed{D}", n_tokens=8, finish_reason="eos") for _ in prompts]
 
     monkeypatch.setattr(run_generate, "make_backend", lambda gcfg: Fake())
-    monkeypatch.setattr("src.config.PILOT_DIR", tmp_path)
+    monkeypatch.setattr("src.config.RESULTS_DIR", tmp_path / "results")
     cfg = RunConfig.from_yaml("config/runpod_gemma3_4b_reversed.yaml",
                               ["name=t", "cells=[en-en, bn-bn]", "subtasks=[world_religions]", "backend=hf"])
     run_generate.main(cfg)

@@ -8,6 +8,7 @@ fails loudly.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,8 @@ import yaml
 from .generate import GenConfig
 
 PILOT_DIR = Path(__file__).resolve().parents[1]
+# Where run folders go: <pilot>/results, or $RIO_RESULTS_DIR (the pod's persistent volume, scripts/run_overnight.sh)
+RESULTS_DIR = Path(os.environ.get("RIO_RESULTS_DIR") or PILOT_DIR / "results")
 
 
 @dataclass(frozen=True)
@@ -66,7 +69,7 @@ class RunConfig:
 
     @property
     def run_dir(self) -> Path:
-        return PILOT_DIR / "results" / self.name
+        return RESULTS_DIR / self.name
 
     @property
     def generations_path(self) -> Path:  # S1

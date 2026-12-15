@@ -60,7 +60,7 @@ def main(source_dir: str, new_run: str, letter: str) -> None:
 
     src = Path(source_dir)
     rows = [json.loads(l) for l in open(src / "generations.jsonl", encoding="utf-8") if l.strip()]
-    dest = config.PILOT_DIR / "results" / new_run / "generations.jsonl"
+    dest = config.RESULTS_DIR / new_run / "generations.jsonl"
     if dest.exists():
         print(f"[variant] {dest} exists: nothing to do")
         return
