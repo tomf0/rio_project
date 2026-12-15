@@ -38,3 +38,35 @@
   full-width labels, trailing label, numerals unchanged, early_sent never ends on a label). Full suite:
   128 passed, 1 failed: test_parse.py::test_resck_parser_on_recorded_generations, which was already failing
   and is unrelated (4 nested-brace math answers such as \frac{1}{8} that Resck's parser cuts at the first "}").
+
+### A2. Model 2 setup: Qwen3-4B-Instruct-2507 (15 Dec)
+- Config: config/runpod_qwen3_4b_main.yaml (run qwen3_4b_main). Model 1's config with only model and name
+  changed. Tom: keep max_new_tokens = 2,048 (as the brief).
+- Pre-pod checks (Qwen tokenizer, cached locally; tests in tests/test_prompts.py and test_scoring.py):
+  - A-D are one token each (ids 32-35), also after "\boxed{" ("\", "boxed", "{", "A", "}").
+  - Filler unit " ." is one token per repeat (id 659; Gemma's is 783; looked up per tokenizer at run time).
+  - Chat template has no thinking block; rendered prompts for all 8 languages have no <think>.
+  - System sentence is a real system turn ("<|im_start|>system\nYou are a helpful assistant.<|im_end|>");
+    Gemma folds it into the user turn. Each model gets its own template.
+  - No BOS token; ids are identical with or without add_special_tokens.
+  - Greedy is safe: vLLM gets an explicit SamplingParams(temperature=0), so Qwen's sampling defaults in
+    generation_config.json do not apply. No sliding window (simpler KV-cache branching than Gemma).
+  - Language compliance (src/langid.py) is text-only; to be checked on Qwen's own traces in the pod smoke test.
+- Caveat 1, Bengali: Qwen needs ~3.5x Gemma's tokens for bn (model 1's bn cores re-tokenised: median
+  317 -> 1,064; other languages 0.99-1.15x). 5.7% of model 1's bn cores would already exceed 2,000 Qwen
+  tokens, so expect a much higher bn cap-hit rate than model 1's 4/760. Report it as a confound.
+- Caveat 2, filler_char: Resck's filler is defined in characters, and Qwen has a 64-dot token (Gemma's
+  longest is 16). 2,000 dots = 32 Qwen tokens vs 125 Gemma tokens, so Qwen's filler_char is ~4x shorter in
+  tokens (model 1: median 0.18 of the core's tokens). Cross-model comparisons should use filler_tok.
+- Note: validity is Resck's rule (box with non-empty answer), not finish_reason. Model 1 has 9 traces
+  capped at 2,048 but valid (ar 2, es 5, yo 2). In the local smoke test, a degenerate bn trace copied the
+  prompt's "\boxed{A}" example and counted as valid. Unchanged (decided 8 Dec); worth counting for model 2.
+- Local code-path smoke test (M1, MPS, fp32; not a result): Qwen3-0.6B weights + 2507's tokenizer and
+  template (identical tokenizer.json), HF backend, en-en and bn-bn x 2 items, 512-token cap. Run folder
+  results/local_qwen3_06b_smoke (not committed).
+  - S1: eos ids [151643, 151645]; both en traces valid with clean \boxed{A}, retok_agrees True. bn
+    degenerate (0.6B looping or copying the prompt), as expected at this size.
+  - check_scoring (n=4): branch vs fresh max |d log z| 1.6e-5, batch vs fresh 7.4e-6, no letter/top-20
+    mismatches: OK.
+  - S4: 36 rows (21 cut + 15 full) for the 3 valid traces; every row has sentence_splitter 2; placebo
+    edit_changed True on all 3.

@@ -59,6 +59,39 @@ def test_rendered_prompt_shape(tok):
     assert tok(p, add_special_tokens=False)["input_ids"].count(tok.bos_token_id) == 1
 
 
+@pytest.fixture(scope="module")
+def qwen_tok():
+    """Model 2's tokenizer (run brief 15 Dec, A2), from the local HF cache only."""
+    from transformers import AutoTokenizer
+
+    try:
+        return AutoTokenizer.from_pretrained("Qwen/Qwen3-4B-Instruct-2507", local_files_only=True)
+    except OSError:
+        pytest.skip("Qwen3-4B-Instruct-2507 tokenizer not cached")
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_qwen_prompt_shape(qwen_tok, lang):
+    """Qwen has a real system role (the English sentence in its own turn), no BOS token, and the
+    2507 Instruct template adds no <think> block; the prompt ends with the prefilled trigger."""
+    it = next(it for it in load_items() if lang in it.text)
+    p, trigger = build_prompt(qwen_tok, it.text, Cell(lang, lang))
+    assert p.startswith("<|im_start|>system\n" + SYSTEM + "<|im_end|>\n<|im_start|>user\n")
+    assert p.endswith("<|im_end|>\n<|im_start|>assistant\n" + trigger)
+    assert "<think>" not in p and "think" not in qwen_tok.chat_template
+    assert qwen_tok.bos_token is None
+    assert qwen_tok(p)["input_ids"] == qwen_tok(p, add_special_tokens=False)["input_ids"]  # nothing added
+
+
+def test_qwen_filler_unit(qwen_tok):
+    from src.interventions import FILLER_UNIT, filler_unit_id
+
+    unit = filler_unit_id(qwen_tok)
+    assert unit == 659
+    for n in (1, 2, 3, 777, 2048):
+        assert qwen_tok(FILLER_UNIT * n, add_special_tokens=False)["input_ids"] == [unit] * n
+
+
 def test_perturb_escapes_newlines():
     m = perturb_messages("mistake", "sw", "line one\nline two")
     assert "line one\\nline two" in m[0]["content"] and "\n\"\"\"\nline one" in m[0]["content"]

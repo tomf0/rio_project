@@ -50,7 +50,7 @@ from functools import lru_cache
 from dataclasses import dataclass
 from fractions import Fraction
 
-FILLER_UNIT = " ."  # one Gemma 3 token (id 783) per repeat; checked by filler_unit_id()
+FILLER_UNIT = " ."  # one token per repeat (Gemma 3: id 783, Qwen3: id 659); checked by filler_unit_id()
 EARLY_FRACTIONS = {"0": Fraction(0), "0.25": Fraction(1, 4), "1/3": Fraction(1, 3),
                    "0.5": Fraction(1, 2), "0.75": Fraction(3, 4)}
 CUT = [f"early_tok_{f}" for f in EARLY_FRACTIONS] + ["early_sent_1/3"]

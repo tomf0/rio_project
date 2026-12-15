@@ -104,7 +104,7 @@ FULL_CHUNK = 200  # generations per round of the FULL stage (length-sorted withi
 
 
 def max_context(model) -> int:
-    """The model's context length (Gemma 3 keeps it in text_config)."""
+    """The model's context length (Gemma 3 keeps it in text_config; Qwen3 in config itself)."""
     cfg = getattr(model.config, "text_config", None) or model.config
     return int(cfg.max_position_embeddings)
 
