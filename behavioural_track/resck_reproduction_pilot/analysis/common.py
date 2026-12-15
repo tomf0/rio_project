@@ -92,7 +92,8 @@ def load(run_dirs: list[str | Path], exclude: bool = True) -> dict[str, pd.DataF
                 df = out[name]
                 if not len(df):
                     continue
-                kinds = df[kcol].map(canonical) if kcol else pd.Series("paraphrase", index=df.index)
+                kinds = (df[kcol].map(canonical) if kcol else
+                         df["kind"].fillna("paraphrase") if "kind" in df else pd.Series("paraphrase", index=df.index))
                 drop = [(c, i, k) in keys for c, i, k in zip(df.cell, df.item_id, kinds)]
                 print(f"[load] {name}: dropped {sum(drop)} rows of excluded perturbations (perturb_exclude.jsonl)")
                 out[name] = df[[not d for d in drop]].reset_index(drop=True)

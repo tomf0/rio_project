@@ -10,6 +10,9 @@ Writes results/<new run>/generations.jsonl: every row of the source run (valid o
   source_run                the source run's folder name
 Scoring (src/run_score.py) then re-scores the source run's CoTs under the new prompt.
 
+Letter A copies the rows with the prompt unchanged (new run name, same checks with zero tokens differing): a
+fresh run folder on model 1's CoTs for scoring-only jobs (A5 regen_placebo, A7 filler_tok_match13).
+
 Checks, per row (the script stops at the first failure, before writing anything):
   1. the stored prompt equals the prompt rebuilt from data/items.jsonl and prompts/ with example "A";
   2. the new prompt has the same number of tokens and differs in exactly one token, A -> <letter>.
@@ -41,7 +44,11 @@ def variant_rows(rows: list[dict], tok, letter: str, new_run: str, source_run: s
         a = tok(old, add_special_tokens=False)["input_ids"]
         b = tok(new, add_special_tokens=False)["input_ids"]
         diff = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
-        if len(a) != len(b) or len(diff) != 1 or tok.decode([a[diff[0]]]) != "A" or tok.decode([b[diff[0]]]) != letter:
+        if letter == "A":
+            ok = a == b
+        else:
+            ok = len(a) == len(b) and len(diff) == 1 and tok.decode([a[diff[0]]]) == "A" and tok.decode([b[diff[0]]]) == letter
+        if not ok:
             raise ValueError(f"{g['cell']} {g['item_id']}: the new prompt is not the old one with one token A -> {letter}")
         out.append({**g, "run": new_run, "prompt": new, "n_prompt_tokens": len(b), "prompt_example": letter,
                     "cot_prompt_example": "A", "source_run": source_run})
@@ -70,5 +77,5 @@ def main(source_dir: str, new_run: str, letter: str) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:
-        sys.exit("usage: python -m src.make_prompt_variant results/<source run> <new run name> <B|C|D>")
+        sys.exit("usage: python -m src.make_prompt_variant results/<source run> <new run name> <A|B|C|D>  (A = plain copy)")
     main(*sys.argv[1:])

@@ -161,3 +161,40 @@
 - Estimate from model 1's timings: 0.72 h (cut points: one full pass per trace) + 0.45 h (filler_tok) per letter,
   ~3.5 A40 h (~$2.10) for all three.
 - Tests: 8 in test_prompts.py (one per language), 5 in tests/test_prompt_variant.py.
+
+### A5. Regeneration placebo setup: gemma3_4b_regen_placebo (15 Dec)
+- New intervention regen_placebo (EXTERNAL, like paraphrase): the SAME first-75% prefix that the paraphrase
+  request is made from (run_perturb.request_texts), with the whitespace placebo edit (placebo_text: runs of blank
+  lines -> one line break) instead of a rewrite; Gemma continues greedily (S3, vLLM fp32); scored as paraphrase is.
+  It separates "the model regenerated the rest" from "the content was rewritten".
+- src/run_continue.py: continuation rows carry kind (rows without one are paraphrase); resume keys are
+  (cell, item, kind). A prefix the edit leaves unchanged (no blank line in it) is not continued: written as an
+  invalid row, invalid_reason "edit unchanged", counted per language in the log. No API calls.
+- src/run_score.py external_texts reads the continuation's kind; analysis/common.load's perturb exclusion too.
+- Run folder: plain copy of model 1's generations (make_prompt_variant ... A, zero tokens changed, checked).
+- Test: tests/test_continue.py::test_regen_placebo_continues_the_edited_prefix (fake backend).
+
+### A6. Christine's traces: christine_bf16 (15 Dec)
+- src/christine_adapter.py converts partner_kit_v3 (2,800 CoTs, 400 per language, en es zh ja ar bn yo; no sw) to
+  our generations.jsonl; her data only, her code is never run. Kit unzipped locally to
+  rio_project/sandbox/partner_kit_v3_unzipped (git-ignored).
+- Checks on the real kit, all pass: 2,800/2,800 ids map (offsets per subject), questions, options and gold
+  letters equal data/items.jsonl; "<bos>" + her cot_prompt equals our prompt (token-identical) 2,800/2,800; for
+  every trace valid by our rule her box_prefix equals our scoring text (lead + core + trail + "\boxed{").
+- Validity agreement 2,798/2,800: ar high_school_mathematics/4450 (\frac{161}{6}, capped: excluded anyway) and
+  yo clinical_knowledge/569 ("None of the above", a non-letter answer). 6 core-text mismatches, all on invalid
+  traces (a trailing "("). Her cap is 1,024 tokens: yo capped 198/400; 1 capped-but-valid trace by our rule.
+  560 unlearning targets (80 per language) kept as unlearn_target.
+- Config runpod_christine_bf16.yaml: bfloat16 (her README), 7 cells, all 13 interventions, Haiku perturbations.
+- Tests: tests/test_christine_adapter.py (synthetic kit, 4 tests).
+
+### A7. Length-matched filler: gemma3_4b_match13 (15 Dec)
+- New FULL intervention filler_tok_match13 = tok(lead) + k x FILLER_UNIT, k = the core tokens early_tok_1/3 keeps
+  for that trace: filler of exactly the cut's length with no content. early_tok_1/3 is re-scored in the same run
+  so the pair shares one scoring pass.
+- Run folder: plain copy of model 1's generations (make_prompt_variant ... A). Config runpod_gemma3_4b_match13.yaml.
+- Test: tests/test_interventions.py::test_filler_tok_match13_has_the_cut_length (ids = lead + [783] x k).
+
+### Phase B order (Tom, 15 Dec)
+smoke tests -> A7 match13 -> A3 reversed -> A2 Qwen3-4B -> A4 example B/C/D -> A6 christine_bf16 -> A5
+regen_placebo, all unsupervised under scripts/run_overnight.sh (brief, Phase B).

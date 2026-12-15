@@ -229,3 +229,20 @@ def test_token_diff():
     assert token_diff([1, 2, 3], [1, 2, 3]) == 0
     assert token_diff([1, 2, 3, 4], [1, 9, 3, 4]) == 1
     assert token_diff([1, 2, 2, 3], [1, 5, 3]) == 2  # two tokens replaced by one: counts 2
+
+
+def test_filler_tok_match13_has_the_cut_length(tok):
+    """Run brief 15 Dec, A7: k fillers, k = early_tok_1/3's kept core tokens for the same trace."""
+    for cot in TRACES.values():
+        tt = tt_of(tok, cot)
+        ids, c = full_body("filler_tok_match13", tt, tok)
+        k = cut_point("early_tok_1/3", tt)
+        lead_ids = tok(tt.lead, add_special_tokens=False)["input_ids"]
+        assert ids == lead_ids + [783] * k and c == FILLER_UNIT * k and k == tt.n_core // 3
+
+
+def test_regen_placebo_is_external(tok):
+    tt = tt_of(tok, TRACES["en"])
+    assert full_body("regen_placebo", tt, tok, {}) is None
+    ids, c = full_body("regen_placebo", tt, tok, {"regen_placebo": "We recall.\nThen B."})
+    assert c == "We recall.\nThen B." and tok.decode(ids) == tt.lead + c

@@ -1,0 +1,16 @@
+# Length-matched filler for the 1/3 cut (run brief 15 Dec, A7): model 1's CoTs (gemma3_4b_main), scoring only.
+# filler_tok_match13 = tok(lead) + k x " ." with k = early_tok_1/3's kept core tokens for that trace; early_tok_1/3
+# is scored again in the same run so the pair is within one scoring pass. fp32, HF; all 8 languages, all valid items.
+# Built by: python -m src.make_prompt_variant results/gemma3_4b_main gemma3_4b_match13 A   (plain copy)
+# Separate run folder (not rows added to gemma3_4b_main): model 1's folder stays as it is.
+name: gemma3_4b_match13
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [early_tok_1/3, filler_tok_match13]
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+score_batch_tokens: 8192

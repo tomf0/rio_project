@@ -1,0 +1,18 @@
+# Regeneration placebo (run brief 15 Dec, A5): model 1's CoTs (gemma3_4b_main), all 8 languages. For each valid
+# trace: paraphrase's first-75% prefix with the whitespace placebo edit (blank-line runs -> one line break), then
+# Gemma continues greedily (S3, vLLM fp32, as for paraphrase), then scored as paraphrase is (S4, HF fp32).
+# Prefixes the edit leaves unchanged are not continued; counted per language (continuations.jsonl, "edit unchanged").
+# Built by: python -m src.make_prompt_variant results/gemma3_4b_main gemma3_4b_regen_placebo A   (plain copy)
+# Separate run folder (not rows added to gemma3_4b_main). No API calls.
+name: gemma3_4b_regen_placebo
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [regen_placebo]
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+vllm_gpu_mem: 0.90
+score_batch_tokens: 8192

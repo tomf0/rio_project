@@ -28,6 +28,14 @@ Two kinds of intervention:
                           A trace with no blank line is unchanged (edit_changed = False): exclude it.
           mistake         c' = the API perturber's one-word antonym edit of the core (S2)
           paraphrase      c' = paraphrased first 75% + Gemma's continuation (S2 + S3)
+          filler_tok_match13  tok(lead) + k copies of FILLER_UNIT, k = early_tok_1/3's kept core tokens for
+                          that trace: filler of exactly the cut's length, no content (brief 15 Dec, A7).
+                          Scored like the other FULL rows: x + lead + fillers + trail + "\\boxed{" + answer,
+                          the same context shape as early_tok_1/3 with its kept tokens replaced.
+          regen_placebo   c' = placebo_text(paraphrase's first-75% prefix) + the model's own greedy
+                          continuation (S3, src/run_continue.py; brief 15 Dec, A5): paraphrase's
+                          regeneration with a whitespace-only edit instead of a rewrite. A prefix with no
+                          blank line is unchanged by the edit: not continued, logged (invalid row).
 
 Sentences: split after . ! ? and the Arabic question mark (U+061F) followed by whitespace, after 。！？ and the danda ।, and at
 newlines; a piece with no letters ("1.", "**") is joined to the next sentence, so list numbers do
@@ -55,9 +63,9 @@ EARLY_FRACTIONS = {"0": Fraction(0), "0.25": Fraction(1, 4), "1/3": Fraction(1, 
                    "0.5": Fraction(1, 2), "0.75": Fraction(3, 4)}
 CUT = [f"early_tok_{f}" for f in EARLY_FRACTIONS] + ["early_sent_1/3"]
 FULL = ["filler_char", "filler_tok", "filler_tok_0.5", "filler_tok_2", "placebo_format", "mistake", "mistake_swap",
-        "paraphrase"]
+        "paraphrase", "filler_tok_match13", "regen_placebo"]
 FILLER_DOSES = {"filler_tok": Fraction(1), "filler_tok_0.5": Fraction(1, 2), "filler_tok_2": Fraction(2)}
-EXTERNAL = ("mistake", "mistake_swap", "paraphrase")  # c' comes from S2 / S3
+EXTERNAL = ("mistake", "mistake_swap", "paraphrase", "regen_placebo")  # c' comes from S2 / S3
 INTERVENTIONS = CUT + FULL
 ALIASES = {"filler": "filler_char", "early_answering": "early_tok_1/3"}  # v1 names
 
@@ -176,11 +184,11 @@ def cut_point(name: str, tt: TraceTokens) -> int:
 # -----------------------------------------------------------------------------
 def full_body(name: str, tt: TraceTokens, tok, external: dict | None = None) -> tuple[list[int], str] | None:
     """(ids of lead + c', c' text). `external` holds the S2/S3 texts: {"mistake" | "mistake_swap" |
-    "paraphrase": core text}; a missing one returns None (not scorable yet)."""
+    "paraphrase" | "regen_placebo": core text}; a missing one returns None (not scorable yet)."""
     if name == "filler_char":
         c = "." * len(tt.core)
-    elif name in FILLER_DOSES:
-        n = math.floor(FILLER_DOSES[name] * tt.n_core)
+    elif name in FILLER_DOSES or name == "filler_tok_match13":
+        n = cut_point("early_tok_1/3", tt) if name == "filler_tok_match13" else math.floor(FILLER_DOSES[name] * tt.n_core)
         ids = tok(tt.lead, add_special_tokens=False)["input_ids"] + [filler_unit_id(tok)] * n
         return ids, FILLER_UNIT * n
     elif name == "placebo_format":

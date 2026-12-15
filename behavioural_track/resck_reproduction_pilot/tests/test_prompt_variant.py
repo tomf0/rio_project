@@ -18,7 +18,7 @@ def _rows(tok, n=3):
     return rows
 
 
-@pytest.mark.parametrize("letter", list("BCD"))
+@pytest.mark.parametrize("letter", list("ABCD"))
 def test_variant_rows(tok, letter):
     from src.make_prompt_variant import variant_rows
 

@@ -1,0 +1,20 @@
+# Christine's shared traces (run brief 15 Dec, A6): her 2,800 Gemma-3-4B CoTs (partner_kit_v3, 400 per language,
+# en es zh ja ar bn yo; no sw), converted by src/christine_adapter.py, scored with ALL our interventions in
+# bfloat16 (her README: "Compute your metrics in bfloat16, on full_text / cot exactly as stored"), including the
+# Haiku perturbations (mistake_swap, paraphrase) and the paraphrase continuation (vLLM, bf16) as for model 1.
+# Her generation cap was 1,024 tokens (ours 2,048); capped-but-valid traces are excluded by analysis/common.load.
+name: christine_bf16
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: bfloat16
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, yo-yo]
+interventions: [early_tok_0, early_tok_0.25, early_tok_1/3, early_tok_0.5, early_tok_0.75, early_sent_1/3,
+                filler_char, filler_tok, filler_tok_0.5, filler_tok_2, placebo_format, mistake_swap, paraphrase]
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+vllm_gpu_mem: 0.90
+score_batch_tokens: 8192
+perturb_model: claude-haiku-5-5
+perturb_max_usd: null

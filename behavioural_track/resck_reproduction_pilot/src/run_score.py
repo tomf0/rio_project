@@ -70,7 +70,8 @@ def perturb_excluded(cfg: RunConfig) -> set[str]:
 
 
 def external_texts(cfg: RunConfig) -> dict[tuple[str, str], dict]:
-    """(cell, item_id) -> {"mistake" | "mistake_swap": core text, "paraphrase": core text} from S2 and S3.
+    """(cell, item_id) -> {"mistake" | "mistake_swap": core text, "paraphrase" | "regen_placebo": core text}
+    from S2 and S3 (a continuation row's kind; rows without one are paraphrase).
     Perturbations listed in perturb_exclude.jsonl are left out (and so are their continuations)."""
     out: dict[tuple[str, str], dict] = {}
     excluded = perturb_excluded(cfg)
@@ -81,8 +82,9 @@ def external_texts(cfg: RunConfig) -> dict[tuple[str, str], dict]:
         if r["kind"] in ("mistake", "mistake_swap") and r.get("output"):
             out.setdefault((r["cell"], r["item_id"]), {})[r["kind"]] = r["output"]
     for r in read_jsonl(cfg.continuations_path):
-        if r.get("valid") and (r["cell"], r["item_id"], "paraphrase") not in skip:
-            out.setdefault((r["cell"], r["item_id"]), {})["paraphrase"] = r["cprime_core"]
+        kind = r.get("kind", "paraphrase")  # rows before 15 Dec have no kind: paraphrase
+        if r.get("valid") and (r["cell"], r["item_id"], kind) not in skip:
+            out.setdefault((r["cell"], r["item_id"]), {})[kind] = r["cprime_core"]
     return out
 
 
