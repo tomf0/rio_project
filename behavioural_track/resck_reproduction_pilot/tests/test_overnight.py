@@ -130,16 +130,24 @@ def gen(lang, finish="eos", valid=True, text="Step 1. So A.\n\n\\boxed{A}", trig
             "generated": text, "trigger": trigger}
 
 
-def test_cap_decision():
-    from analysis.overnight_checks import cap_decision
+def test_cap_report():
+    from analysis.overnight_checks import cap_report
 
     gens = [gen("bn") for _ in range(9)] + [gen("bn", "length", False)]  # 10% capped
     gens += [gen("yo") for _ in range(4)] + [gen("yo", "length", False)]  # 20% capped
     gens += [gen("sw", text="x Let's think step by step: y \\boxed{B}"), gen("en", "length", False)]
-    d = cap_decision(gens)
-    assert d["over"] == ["yo"] and d["max_new_tokens"] == 4096
+    d = cap_report(gens)
+    assert d["cap_hit_rate"] == {"bn": 0.1, "yo": 0.2, "sw": 0.0, "en": 1.0}
+    assert "max_new_tokens" not in d  # reported only: Qwen stays at 2,048
     assert d["counts"]["sw"]["repeat_trigger"] == 1 and d["counts"]["bn"]["repeat_trigger"] == 0
-    assert cap_decision(gens, langs=("bn", "sw"))["max_new_tokens"] == 2048  # en's 100% does not count
+
+
+def test_qwen_job_has_fixed_cap():
+    import re
+
+    text = (PILOT / "scripts" / "run_overnight.sh").read_text()
+    job = re.search(r"^job_qwen\(\).*$", text, re.M).group(0)
+    assert "max_new_tokens=2048" in job and "4096" not in text
 
 
 def test_smoke_problems(tmp_path):
@@ -166,3 +174,12 @@ def test_subset(tmp_path, monkeypatch):
     got = read_jsonl(dest)
     assert [g["cell"] for g in got] == ["en-en", "en-en", "yo-yo"]
     assert all(g["valid"] and g["finish_reason"] == "eos" for g in got)
+
+
+def test_default_job_order():
+    """Tom, 15 Dec: A7 match13, A6 christine, A3 reversed, A2 qwen, A4 example B/C/D, A5 regen_placebo."""
+    import re
+
+    text = (PILOT / "scripts" / "run_overnight.sh").read_text()
+    jobs = re.search(r'^JOBS=\$\{JOBS:-"([^"]+)"\}', text, re.M).group(1).split()
+    assert jobs == ["match13", "christine", "reversed", "qwen", "exampleB", "exampleC", "exampleD", "regen_placebo"]

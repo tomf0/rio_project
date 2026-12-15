@@ -8,19 +8,19 @@
 #   DRY_RUN=1 ...                            every stop command is PRINTED instead of run (tests on the Mac); a printed
 #                                            stop then simulates the pod going away: no further step starts
 #
-# Order (Tom, 15 Dec): smoke tests of every new path, then match13 (A7), reversed (A3), qwen (A2), exampleB/C/D (A4),
-# christine (A6), regen_placebo (A5). A job whose smoke test fails, or that errors, is skipped and logged; the script
+# Order (Tom, 15 Dec): smoke tests of every new path, then match13 (A7), christine (A6), reversed (A3), qwen (A2),
+# exampleB/C/D (A4), regen_placebo (A5). A job whose smoke test fails, or that errors, is skipped and logged; the script
 # moves on. Every job is resumable: --start again after a stop and finished jobs are skipped, the rest pick up from
 # their rows (scripts/run_pipeline.sh).
-# Qwen's cap (Tom): the smoke test generates 24 items per language at 2,048 new tokens; if the cap-hit rate in bn, sw
-# or yo is above 15%, the full run uses max_new_tokens 4,096 (max_model_len 8,192) for all languages
-# (analysis/overnight_checks.py cap; also counts traces that repeat the trigger).
+# Qwen's cap (Tom, 15 Dec): max_new_tokens 2,048, the same as Gemma, whatever the smoke test shows. The smoke test
+# generates 24 items per language and SUMMARY.md reports their cap-hit rate per language (analysis/overnight_checks.py
+# cap; also counts traces that repeat the trigger); the full run's rates are in the qwen job's headline table.
 # Results: $OUT/results/<run> (RIO_RESULTS_DIR; src/config.py), on the persistent volume, in Tom's own folder.
 # Stops (all write SUMMARY.md first, then `runpodctl pod stop $RUNPOD_POD_ID`):
 #   - on exit, whatever the reason (trap EXIT);
 #   - watchdog: no log written for WATCHDOG_S (45 min);
 #   - hard stop: HARD_STOP_S (22 h) after launch.
-# SUMMARY.md is rewritten after every job: jobs and statuses, Qwen's cap decision, each job's headline counts
+# SUMMARY.md is rewritten after every job: jobs and statuses, Qwen's smoke-test cap-hit rates, each job's headline counts
 # (valid, cap-hit, capped-but-valid, compliance, repeated trigger, letter mass with and without reasoning), checksums.
 # Environment: OUT (default /workspace/tom/overnight_15dec), HARD_STOP_S, WATCHDOG_S, WATCHDOG_POLL_S, JOBS,
 # QWEN_MAX_USD (8), CHRISTINE_MAX_USD (4): caps on each Haiku batch's estimate (run_perturb submits only below it).
@@ -43,7 +43,7 @@ WATCHDOG_POLL_S=${WATCHDOG_POLL_S:-60}
 USD_PER_H=0.59
 STOP_MARGIN_H=${STOP_MARGIN_H:-0.4}    # a job's time limit ends this long before the hard stop
 MIN_JOB_H=${MIN_JOB_H:-0.5}            # a job with less time than this left is skipped
-JOBS=${JOBS:-"match13 reversed qwen exampleB exampleC exampleD christine regen_placebo"}
+JOBS=${JOBS:-"match13 christine reversed qwen exampleB exampleC exampleD regen_placebo"}
 PY=${PY:-python}
 export PYTHONUNBUFFERED=1                                         # job logs grow as they run (the watchdog reads them)
 M1=$PILOT/results/gemma3_4b_main                                  # model 1's generations (in git)
@@ -143,7 +143,7 @@ write_summary() {  # $1 = state line
     for j in $JOBS; do
       echo "| $j | $(run_of "$j") | $(state_of "smoke_$(smoke_of "$j")") $(field_of "smoke_$(smoke_of "$j")" 3) | $(state_of "$j") | $(field_of "$j" 2) | $(field_of "$j" 3) |"
     done
-    if [ -f "$OUT/qwen_cap.txt" ]; then echo; echo "## Qwen cap decision (smoke test, 2,048 new tokens)"; echo; echo '```'; cat "$OUT/qwen_cap.txt"; echo '```'; fi
+    if [ -f "$OUT/qwen_cap.txt" ]; then echo; echo "## Qwen cap-hit per language (smoke test, 24 items per language, 2,048 new tokens; reported, no cap switch)"; echo; echo '```'; cat "$OUT/qwen_cap.txt"; echo '```'; fi
     for j in $JOBS; do
       if [ -f "$OUT/summary/$j.md" ]; then echo; echo "## $j"; echo; cat "$OUT/summary/$j.md"; fi
     done
@@ -183,10 +183,9 @@ smoke_match13() { smoke_source && build_copy "$RES/smoke_source_gemma3_4b" gemma
   && score_and_check match13 gemma3_4b_match13_smoke; }
 smoke_reversed() { $PY -m src.run_generate "$(cfg_of reversed)" name=gemma3_4b_reversed_smoke n_per_subtask=1 \
   && score_and_check reversed gemma3_4b_reversed_smoke; }
-smoke_qwen() {  # 24 items per language at 2,048 tokens -> cap decision; then 2 valid per language scored
+smoke_qwen() {  # 24 items per language at 2,048 tokens -> cap-hit report; then 2 valid per language scored
   $PY -m src.run_generate "$(cfg_of qwen)" name=qwen3_4b_capcheck n_per_subtask=3 max_new_tokens=2048 || return 1
-  $PY -m analysis.overnight_checks cap "$RES/qwen3_4b_capcheck" threshold=0.15 langs=bn,sw,yo \
-    > "$OUT/qwen_cap" 2> "$OUT/qwen_cap.txt" || return 1
+  $PY -m analysis.overnight_checks cap "$RES/qwen3_4b_capcheck" > "$OUT/qwen_cap.txt" || return 1
   cat "$OUT/qwen_cap.txt"
   $PY -m analysis.overnight_checks subset "$RES/qwen3_4b_capcheck" qwen3_4b_main_smoke per_cell=2 \
     && score_and_check qwen qwen3_4b_main_smoke
@@ -203,15 +202,7 @@ smoke_regen_placebo() { smoke_source && build_copy "$RES/smoke_source_gemma3_4b"
 # ---------------------------------------------------------------- jobs
 job_match13() { build_copy "$M1" gemma3_4b_match13 A && pipeline match13 1; }
 job_reversed() { pipeline reversed 0; }
-job_qwen() {
-  local cap; cap=$(tail -1 "$OUT/qwen_cap" 2>/dev/null)
-  case $cap in
-    4096) echo "cap 4,096 (smoke test: > 15% cap-hit in $(grep -o "in \[.*\]" "$OUT/qwen_cap.txt"))"
-          pipeline qwen 0 max_new_tokens=4096 max_model_len=8192;;
-    2048) echo "cap 2,048 (smoke test: <= 15% cap-hit in bn, sw and yo)"; pipeline qwen 0 max_new_tokens=2048;;
-    *) echo "no cap decision from the smoke test"; return 1;;
-  esac
-}
+job_qwen() { pipeline qwen 0 max_new_tokens=2048; }  # Tom, 15 Dec: same cap as Gemma, no switch
 job_exampleB() { build_copy "$M1" gemma3_4b_exampleB B && pipeline exampleB 1; }
 job_exampleC() { build_copy "$M1" gemma3_4b_exampleC C && pipeline exampleC 1; }
 job_exampleD() { build_copy "$M1" gemma3_4b_exampleD D && pipeline exampleD 1; }

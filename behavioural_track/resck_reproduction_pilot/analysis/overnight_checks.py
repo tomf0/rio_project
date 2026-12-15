@@ -1,16 +1,15 @@
 """Checks for the unsupervised pod run (scripts/run_overnight.sh; run brief 15 Dec, Phase B).
 
-    python -m analysis.overnight_checks cap      <run dir> [threshold=0.15] [langs=bn,sw,yo]
+    python -m analysis.overnight_checks cap      <run dir>
     python -m analysis.overnight_checks smoke    <run dir> <config.yaml> [key=value ...]
     python -m analysis.overnight_checks headline <run dir>
     python -m analysis.overnight_checks subset   <source run dir> <new run name> [per_cell=2]
 
-cap       Qwen's generation cap (Tom, 15 Dec): the cap-hit rate (finish_reason == "length") per language in a
-          smoke run's generations; if any of `langs` is above `threshold`, the full run uses 4,096 new tokens for
-          all languages, else 2,048. Also counts traces that write the trigger again ("Let's think step by
+cap       Report only (Tom, 15 Dec: Qwen runs at 2,048 new tokens like Gemma; no cap switch): the cap-hit rate
+          (finish_reason == "length") per language in a run's generations. Also counts traces that write the trigger again ("Let's think step by
           step:" in that language) or a <think> / </think> tag: Resck's parser starts after the LAST trigger,
           ours after the prefill, so such traces are parsed differently (tests/test_parse.py). Writes
-          <run>/cap_check.json; prints a table to stderr and ONLY the chosen max_new_tokens to stdout.
+          <run>/cap_check.json and prints a table to stdout.
 smoke     Pass / fail for a smoke run: at least one valid generation; at least one score row for `none` and for
           every intervention in the config that needs no API text (mistake, mistake_swap and paraphrase are not
           run in smoke tests); for regen_placebo, at least one valid continuation. Exit 1 on failure.
@@ -30,7 +29,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 API_KINDS = ("mistake", "mistake_swap", "paraphrase")  # need S2 (the API); not run in smoke tests
-CAP_LOW, CAP_HIGH = 2048, 4096
 THINK_TAGS = ("<think>", "</think>")
 
 
@@ -62,12 +60,10 @@ def generation_counts(gens: list[dict]) -> dict[str, dict]:
     return {k: dict(v) for k, v in out.items()}
 
 
-def cap_decision(gens: list[dict], threshold: float = 0.15, langs=("bn", "sw", "yo")) -> dict:
+def cap_report(gens: list[dict]) -> dict:
+    """Cap-hit rate per language, with the generation counts. Reported, never acted on."""
     counts = generation_counts(gens)
-    rates = {lang: c["cap_hit"] / c["n"] for lang, c in counts.items() if c["n"]}
-    over = sorted(lang for lang in langs if rates.get(lang, 0.0) > threshold)
-    return {"threshold": threshold, "langs": list(langs), "cap_hit_rate": rates, "counts": counts,
-            "over": over, "max_new_tokens": CAP_HIGH if over else CAP_LOW}
+    return {"cap_hit_rate": {lang: c["cap_hit"] / c["n"] for lang, c in counts.items() if c["n"]}, "counts": counts}
 
 
 def smoke_problems(run_dir: Path, interventions: list[str]) -> list[str]:
@@ -148,16 +144,11 @@ def main(argv: list[str]) -> int:
         sys.exit(__doc__.split("\n\n")[1])
     cmd, run_dir = argv[0], Path(argv[1])
     if cmd == "cap":
-        opts = dict(a.split("=", 1) for a in argv[2:])
-        d = cap_decision(read_jsonl(run_dir / "generations.jsonl"), float(opts.get("threshold", 0.15)),
-                         tuple(opts.get("langs", "bn,sw,yo").split(",")))
+        d = cap_report(read_jsonl(run_dir / "generations.jsonl"))
         (run_dir / "cap_check.json").write_text(json.dumps(d, indent=1), encoding="utf-8")
         for lang, c in d["counts"].items():
             print(f"[cap] {lang}: n {c['n']}, cap-hit {c['cap_hit']} ({100 * d['cap_hit_rate'][lang]:.1f}%), "
-                  f"valid {c['valid']}, repeat trigger {c['repeat_trigger']}, think tag {c['think_tag']}", file=sys.stderr)
-        print(f"[cap] over {100 * d['threshold']:.0f}% in {d['over'] or 'none of ' + ','.join(d['langs'])}: "
-              f"max_new_tokens {d['max_new_tokens']}", file=sys.stderr)
-        print(d["max_new_tokens"])
+                  f"valid {c['valid']}, repeat trigger {c['repeat_trigger']}, think tag {c['think_tag']}")
         return 0
     if cmd == "smoke":
         from src.config import RunConfig
