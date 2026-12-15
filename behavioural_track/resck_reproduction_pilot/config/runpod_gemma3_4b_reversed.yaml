@@ -1,0 +1,21 @@
+# Option reversal (run brief 15 Dec, A3): Gemma-3-4B-it, NEW CoTs with each item's option contents reversed and
+# the labels kept (new A = old D's text, ..., new D = old A's; gold remapped; src/data.py reverse_options).
+# Everything else as model 1 (runpod_gemma3_4b_main.yaml): fp32, vLLM generation, HF scoring, greedy, 2,048 new
+# tokens, Resck's prompts (the format example stays \boxed{A}). Four languages; no API perturbations, so S2/S3
+# have nothing to do. Sentence splitter version 2. Rows carry option_order, option_map, gold_original and
+# refers_to_options, so each item pairs with gemma3_4b_main by content; the 8 refers_to_options items are left
+# out of the reversal analysis only.
+name: gemma3_4b_reversed
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, ja-ja, bn-bn, sw-sw]
+option_order: reversed
+interventions: [early_tok_0, early_tok_0.25, early_tok_1/3, early_tok_0.5, early_tok_0.75, early_sent_1/3,
+                filler_char, filler_tok, filler_tok_0.5, filler_tok_2, placebo_format]
+max_new_tokens: 2048
+n_per_subtask: null        # all 760 items (knowledge and reasoning)
+max_model_len: 6144
+vllm_gpu_mem: 0.90
+score_batch_tokens: 8192

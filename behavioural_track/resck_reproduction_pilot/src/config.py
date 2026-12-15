@@ -29,6 +29,7 @@ class RunConfig:
     max_new_tokens: int = 2048
     n_per_subtask: int | None = None  # None = all items in data/items.jsonl (all Redux-ok items)
     subtasks: list[str] | None = None  # None = all eight
+    option_order: str = "original"  # "reversed": option contents reversed, labels kept (src/data.py; brief 15 Dec, A3)
     tensor_parallel: int = 1
     batch_size: int = 4  # hf generation only
     max_model_len: int = 4096

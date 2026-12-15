@@ -122,3 +122,26 @@
   also lists 2 Qwen3-0.6B smoke traces: the thinking model wrote "</think>" and then the trigger again,
   and Resck's parser starts the core after the LAST trigger, ours after the prompt's. Gemma never did this.
   For model 2 at the pod smoke test: count traces containing "</think>" or a repeated trigger.
+
+### A3. Option reversal setup: gemma3_4b_reversed (15 Dec)
+- Tom: generate all 760; flag the 8 option-referencing items as refers_to_options and leave them out of the
+  reversal analysis only.
+- src/data.py: reverse_options (every language's option contents reversed, labels kept, gold remapped),
+  OPTION_MAP (old letter -> new letter of the same content; reversed: A<->D, B<->C), order_items,
+  load_refers_to_options (data/refers_to_options.csv, 8 items with the option and the reason):
+  - position: world_religions/129 and /154, global_facts/96 ("All of the above"), college_mathematics/49
+    ("None of the above."), abstract_algebra/31 ("None of these", probably harmless)
+  - labels: formal_logic/27 ("Both A and B"), college_mathematics/9 and /62 ("Neither (a) nor (b)",
+    "Both (a) and (b)")
+- src/config.py: option_order ("original" default | "reversed"). src/run_generate.py applies it and writes
+  option_order, option_map, gold_original and refers_to_options on every row (original runs too: identity map).
+- config/runpod_gemma3_4b_reversed.yaml: model 1's settings, cells en/ja/bn/sw, none + the brief's 11
+  interventions (no API perturbations, so S2/S3 have nothing to do), splitter version 2.
+- Checks (tests/test_reversal.py, 6 tests): the map is its own inverse; reversing twice gives the item back; in
+  every language the gold content sits under the new gold letter; for all 760 items x en/ja/bn/sw the user
+  message differs from the original ONLY in the four option lines (question, instructions and the \boxed{A}
+  example unchanged); run_generate end to end with a fake model writes the reversed prompts and the new fields.
+  Full suite: 148 passed, 1 failed (test_parse, as before).
+- Not yet: analysis/trace_viewer.py shows options from data/items.jsonl (original order); for this run it would
+  display the wrong order. Display only; fix before using the viewer on gemma3_4b_reversed.
+- Pod estimate: about half of model 1's generation plus its non-API scoring, ~2-2.5 A40 hours (~$1.4).

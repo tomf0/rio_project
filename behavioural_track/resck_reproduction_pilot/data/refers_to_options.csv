@@ -1,0 +1,9 @@
+item_id,option,text_en,why
+world_religions/129,D,All of the above,"position: moves to A under reversal, where nothing is above it"
+world_religions/154,D,All of the above,"position: moves to A under reversal, where nothing is above it"
+global_facts/96,D,all of the above,"position: moves to A under reversal, where nothing is above it"
+college_mathematics/49,D,None of the above.,"position: moves to A under reversal, where nothing is above it"
+abstract_algebra/31,D,None of these,"position-neutral wording, but moves to A; listed to be safe"
+formal_logic/27,D,Both A and B,"labels: after reversal A and B name other options (and this option is itself A)"
+college_mathematics/9,C/D,Neither (a) nor (b). / Both (a) and (b).,"labels: (a) and (b) are options A and B, which move to D and C"
+college_mathematics/62,C/D,Neither (a) nor (b) / Both (a) and (b).,"labels: (a) and (b) are options A and B, which move to D and C"

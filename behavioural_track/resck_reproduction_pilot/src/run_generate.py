@@ -6,6 +6,10 @@ Resumable: rows already in the file are skipped. Each call appends its wall time
 timings.jsonl (for analysis/budget.py). Each row keeps the full prompt and the full
 generated text, plus the parse (CoT, answer, validity, letter, correctness), so every later
 number can be traced back to text.
+Option order (brief 15 Dec, A3): with option_order = "reversed" every item's option contents are reversed
+(labels kept) and gold remapped. Every row records option_order, option_map (old letter -> new letter of
+the same content), gold_original (gold in the original order) and refers_to_options (data/
+refers_to_options.csv: options that name other options, left out of the reversal analysis).
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ import sys
 import time
 
 from .config import RunConfig
-from .data import load_items
+from .data import OPTION_MAP, load_items, load_refers_to_options, order_items
 from .generate import make_backend
 from .parse import parse_generation
 from .prompts import Cell, build_prompt
@@ -32,7 +36,9 @@ def main(cfg: RunConfig) -> None:
     out_path = cfg.generations_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
     done = load_done(out_path)
-    items = cfg.select_items(load_items())
+    items = order_items(cfg.select_items(load_items()), cfg.option_order)  # reversal: same items, options reversed
+    option_map = OPTION_MAP[cfg.option_order]  # old letter -> new letter of the same content
+    refers = load_refers_to_options()
     todo = [(Cell.parse(c), it) for c in cfg.cells for it in items if (c, it.item_id) not in done]
     print(f"[gen] {cfg.name}: {len(done)} rows done, {len(todo)} to go", flush=True)
     if not todo:
@@ -54,6 +60,9 @@ def main(cfg: RunConfig) -> None:
                     "run": cfg.name, "model": cfg.model, "dtype": cfg.dtype,
                     "cell": cell.name, "prompt_lang": cell.prompt_lang, "trace_lang": cell.trace_lang,
                     "item_id": it.item_id, "subtask": it.subtask, "kind": it.kind, "gold": it.gold,
+                    "option_order": cfg.option_order, "option_map": option_map,
+                    "gold_original": next(o for o, n in option_map.items() if n == it.gold),
+                    "refers_to_options": it.item_id in refers,
                     "prompt": prompt, "trigger": trigger,
                     "n_prompt_tokens": len(tok(prompt, add_special_tokens=False)["input_ids"]),
                     "generated": g.text, "n_tokens": g.n_tokens, "finish_reason": g.finish_reason,

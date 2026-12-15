@@ -31,7 +31,7 @@ import json
 import random
 import re
 import unicodedata
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 PILOT_DIR = Path(__file__).resolve().parents[1]
@@ -189,6 +189,34 @@ def build_items(langs: list[str] = tuple(MMMLU_FILES)) -> list[Item]:
 def load_items(path: Path = ITEMS_PATH) -> list[Item]:
     with open(path, encoding="utf-8") as f:
         return [Item(**json.loads(line)) for line in f]
+
+
+# Option reversal (run brief 15 Dec, A3): the option CONTENTS are reversed and the labels kept, so new A =
+# old D's text, new B = old C's, new C = old B's, new D = old A's. OPTION_MAP["reversed"] maps an old
+# letter to the new letter of the same content (it is its own inverse).
+OPTION_MAP = {"original": {L: L for L in LETTERS}, "reversed": dict(zip(LETTERS, reversed(LETTERS)))}
+REFERS_TO_OPTIONS_PATH = PILOT_DIR / "data" / "refers_to_options.csv"
+
+
+def reverse_options(item: Item) -> Item:
+    """The same item with every language's options reversed and the gold letter remapped."""
+    text = {lang: {**t, "options": list(reversed(t["options"]))} for lang, t in item.text.items()}
+    return replace(item, text=text, gold=OPTION_MAP["reversed"][item.gold])
+
+
+def order_items(items: list[Item], option_order: str) -> list[Item]:
+    if option_order not in OPTION_MAP:
+        raise ValueError(f"option_order must be one of {sorted(OPTION_MAP)}, not {option_order!r}")
+    return [reverse_options(it) for it in items] if option_order == "reversed" else items
+
+
+def load_refers_to_options(path: Path = REFERS_TO_OPTIONS_PATH) -> set[str]:
+    """item_ids whose options refer to other options by position ("All of the above") or label ("Both A
+    and B"): reversing the option order changes their meaning, so the reversal analysis leaves them out."""
+    import csv
+
+    with open(path, encoding="utf-8") as f:
+        return {r["item_id"] for r in csv.DictReader(f)}
 
 
 def check_unchanged(old: list[Item], new: list[Item]) -> None:
