@@ -12,7 +12,8 @@ cap       Report only (Tom, 15 Dec: Qwen runs at 2,048 new tokens like Gemma; no
           <run>/cap_check.json and prints a table to stdout.
 smoke     Pass / fail for a smoke run: at least one valid generation; at least one score row for `none` and for
           every intervention in the config that needs no API text (mistake, mistake_swap and paraphrase are not
-          run in smoke tests); for regen_placebo, at least one valid continuation. Exit 1 on failure.
+          run in smoke tests); for regen_placebo, at least one valid continuation; with a fixed_trail in the
+          config, every score row scored with it (16 Dec). Exit 1 on failure.
 headline  Markdown for SUMMARY.md: per language n, valid rate, cap-hit, capped-but-valid, compliance, repeated
           trigger, letter mass after the full CoT (none) and with no reasoning (early_tok_0); score rows per
           intervention; continuations per kind. Uses <run>/analysis/data_summary.csv and
@@ -66,7 +67,7 @@ def cap_report(gens: list[dict]) -> dict:
     return {"cap_hit_rate": {lang: c["cap_hit"] / c["n"] for lang, c in counts.items() if c["n"]}, "counts": counts}
 
 
-def smoke_problems(run_dir: Path, interventions: list[str]) -> list[str]:
+def smoke_problems(run_dir: Path, interventions: list[str], fixed_trail: str | None = None) -> list[str]:
     gens = read_jsonl(run_dir / "generations.jsonl")
     scores = read_jsonl(run_dir / "scores.jsonl")
     problems = []
@@ -80,6 +81,10 @@ def smoke_problems(run_dir: Path, interventions: list[str]) -> list[str]:
         conts = [r for r in read_jsonl(run_dir / "continuations.jsonl") if r.get("kind") == "regen_placebo"]
         if not any(r.get("valid") for r in conts):
             problems.append(f"no valid regen_placebo continuations ({len(conts)} rows)")
+    if fixed_trail is not None:  # a pod running code from before 16 Dec would score with each trace's own trail
+        wrong = sum(s.get("trail_fixed") != fixed_trail for s in scores)
+        if wrong:
+            problems.append(f"{wrong} of {len(scores)} score rows not scored with fixed_trail {fixed_trail!r}")
     return problems
 
 
@@ -154,7 +159,7 @@ def main(argv: list[str]) -> int:
         from src.config import RunConfig
 
         cfg = RunConfig.from_yaml(argv[2], argv[3:])
-        problems = smoke_problems(run_dir, cfg.interventions)
+        problems = smoke_problems(run_dir, cfg.interventions, cfg.fixed_trail)
         print(f"[smoke] {run_dir.name}: " + ("PASS" if not problems else "FAIL: " + "; ".join(problems)))
         return 1 if problems else 0
     if cmd == "subset":

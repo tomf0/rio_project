@@ -33,6 +33,11 @@ class RunConfig:
     n_per_subtask: int | None = None  # None = all items in data/items.jsonl (all Redux-ok items)
     subtasks: list[str] | None = None  # None = all eight
     option_order: str = "original"  # "reversed": option contents reversed, labels kept (src/data.py; brief 15 Dec, A3)
+    # Text scored between the (cut or edited) CoT and "\boxed{" (Tom, 16 Dec: trail confound). None = each trace's own
+    # trail, the whitespace it wrote before its final box (Resck; every run before 16 Dec). A string, e.g. "\n\n",
+    # is used for EVERY row of the run (none, cut, full and external interventions), so no row inherits the trace's
+    # inline vs own-line box. Rows record it as trail_fixed; analysis.common.load refuses to mix the two.
+    fixed_trail: str | None = None
     tensor_parallel: int = 1
     batch_size: int = 4  # hf generation only
     max_model_len: int = 4096

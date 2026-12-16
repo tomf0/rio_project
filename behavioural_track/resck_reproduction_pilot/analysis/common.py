@@ -115,6 +115,10 @@ def load(run_dirs: list[str | Path], exclude: bool = True) -> dict[str, pd.DataF
                     out[name] = df[[not d for d in drop]].reset_index(drop=True)
     s = out["scores"]
     if len(s):
+        if "trail_fixed" in s:  # rows scored with a fixed trail before \boxed{ never mix with own-trail rows (16 Dec)
+            kinds = set(s.trail_fixed.dropna().unique()) | ({None} if s.trail_fixed.isna().any() else set())
+            if len(kinds) > 1:
+                raise ValueError(f"scores mix trails before \\boxed{{: {sorted(map(repr, kinds))} (src/config.py fixed_trail)")
         s["intervention"] = s["intervention"].map(canonical)
         s = s[s.trace_source == "self"].drop_duplicates(["cell", "item_id", "intervention"], keep="last")
         if len(g) and "n_cot_tokens" in s:  # word counts recomputed here: see recount_words

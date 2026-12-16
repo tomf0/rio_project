@@ -22,7 +22,9 @@
 #   - hard stop: HARD_STOP_S (22 h) after launch.
 # SUMMARY.md is rewritten after every job: jobs and statuses, Qwen's smoke-test cap-hit rates, each job's headline counts
 # (valid, cap-hit, capped-but-valid, compliance, repeated trigger, letter mass with and without reasoning), checksums.
-# Environment: OUT (default /workspace/tom/overnight_15dec), HARD_STOP_S, WATCHDOG_S, WATCHDOG_POLL_S, JOBS,
+# Trail fix (Tom, 16 Dec): JOBS="gemma_trailfix qwen_trailfix" re-scores model 1's and model 2's CoTs with a fixed
+# "\n\n" before \boxed{ (config/runpod_*_trailfix.yaml; QWEN_SRC = model 2's run folder on the volume).
+# Environment: OUT (default /workspace/tom/overnight_15dec), HARD_STOP_S, WATCHDOG_S, WATCHDOG_POLL_S, JOBS, QWEN_SRC,
 # QWEN_MAX_USD (8), CHRISTINE_MAX_USD (4): caps on each Haiku batch's estimate (run_perturb submits only below it).
 # Keys (HF_TOKEN, ANTHROPIC_API_KEY) come from the environment; this script never prints them.
 set -u
@@ -47,6 +49,7 @@ JOBS=${JOBS:-"match13 christine reversed qwen exampleB exampleC exampleD regen_p
 PY=${PY:-python}
 export PYTHONUNBUFFERED=1                                         # job logs grow as they run (the watchdog reads them)
 M1=$PILOT/results/gemma3_4b_main                                  # model 1's generations (in git)
+QWEN_SRC=${QWEN_SRC:-/workspace/tom/overnight_15dec/results/qwen3_4b_main}   # model 2's generations (on the volume)
 KIT_ZIP=$PILOT/../partner_kit_v3.zip                              # Christine's kit (in git)
 KIT=$OUT/partner_kit_v3_unzipped/partner_kit_v3
 [ -z "${RUNPOD_POD_ID:-}" ] && [ -r /etc/rp_environment ] && . /etc/rp_environment   # Runpod's env, if a shell lost it
@@ -67,14 +70,16 @@ cfg_of() { case $1 in
   match13) echo config/runpod_gemma3_4b_match13.yaml;; reversed) echo config/runpod_gemma3_4b_reversed.yaml;;
   qwen) echo config/runpod_qwen3_4b_main.yaml;; exampleB|exampleC|exampleD) echo "config/runpod_gemma3_4b_$1.yaml";;
   christine) echo config/runpod_christine_bf16.yaml;; regen_placebo) echo config/runpod_gemma3_4b_regen_placebo.yaml;;
+  gemma_trailfix) echo config/runpod_gemma3_4b_trailfix.yaml;; qwen_trailfix) echo config/runpod_qwen3_4b_trailfix.yaml;;
   esac; }
 run_of() { case $1 in
   match13) echo gemma3_4b_match13;; reversed) echo gemma3_4b_reversed;; qwen) echo qwen3_4b_main;;
   exampleB|exampleC|exampleD) echo "gemma3_4b_$1";; christine) echo christine_bf16;;
-  regen_placebo) echo gemma3_4b_regen_placebo;; esac; }
+  regen_placebo) echo gemma3_4b_regen_placebo;; gemma_trailfix) echo gemma3_4b_trailfix;;
+  qwen_trailfix) echo qwen3_4b_trailfix;; esac; }
 budget_h() { case $1 in    # each job's time limit (estimate x ~1.5); never past the hard stop
   match13) echo 2;; reversed) echo 4;; qwen) echo 14;; exampleB|exampleC|exampleD) echo 2;; christine) echo 4;;
-  regen_placebo) echo 2.5;; *) echo 1;; esac; }
+  regen_placebo) echo 2.5;; gemma_trailfix) echo 3;; qwen_trailfix) echo 3.5;; *) echo 1;; esac; }
 usd_of() { case $1 in qwen) echo "${QWEN_MAX_USD:-8}";; christine) echo "${CHRISTINE_MAX_USD:-4}";; *) echo 0;; esac; }
 smoke_of() { case $1 in exampleC|exampleD) echo exampleB;; *) echo "$1";; esac; }   # A4 shares exampleB's smoke test
 
@@ -199,6 +204,13 @@ smoke_regen_placebo() { smoke_source && build_copy "$RES/smoke_source_gemma3_4b"
   && $PY -m src.run_continue "$(cfg_of regen_placebo)" name=gemma3_4b_regen_placebo_smoke \
   && score_and_check regen_placebo gemma3_4b_regen_placebo_smoke; }
 
+# fixed trail before \boxed{ (Tom, 16 Dec): 2 valid traces per language of each source, scored with the trailfix
+# config; overnight_checks smoke also requires every score row to carry the config's fixed_trail
+smoke_gemma_trailfix() { $PY -m analysis.overnight_checks subset "$M1" gemma3_4b_trailfix_smoke per_cell=2 \
+  && score_and_check gemma_trailfix gemma3_4b_trailfix_smoke; }
+smoke_qwen_trailfix() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" qwen3_4b_trailfix_smoke per_cell=2 \
+  && score_and_check qwen_trailfix qwen3_4b_trailfix_smoke; }
+
 # ---------------------------------------------------------------- jobs
 job_match13() { build_copy "$M1" gemma3_4b_match13 A && pipeline match13 1; }
 job_reversed() { pipeline reversed 0; }
@@ -208,6 +220,8 @@ job_exampleC() { build_copy "$M1" gemma3_4b_exampleC C && pipeline exampleC 1; }
 job_exampleD() { build_copy "$M1" gemma3_4b_exampleD D && pipeline exampleD 1; }
 job_christine() { christine_prepare && pipeline christine 1; }
 job_regen_placebo() { build_copy "$M1" gemma3_4b_regen_placebo A && pipeline regen_placebo 1; }
+job_gemma_trailfix() { build_copy "$M1" gemma3_4b_trailfix A && pipeline gemma_trailfix 1; }      # scoring only
+job_qwen_trailfix() { build_copy "$QWEN_SRC" qwen3_4b_trailfix A && pipeline qwen_trailfix 1; }   # scoring only
 
 # Test jobs for the Mac (DRY_RUN=1 only): what each does is in its name.
 smoke__ok() { echo "smoke ok"; }
@@ -287,7 +301,8 @@ preflight() {
   else say "runpodctl can read this pod" "FAILED (stop falls back to REST)"; fi
   need "RUNPOD_API_KEY set (REST fallback)" '[ -n "${RUNPOD_API_KEY:-}" ]'
   need "HF_TOKEN set (Gemma is gated)" '[ -n "${HF_TOKEN:-}" ]'
-  need "ANTHROPIC_API_KEY set (qwen, christine perturbations)" '[ -n "${ANTHROPIC_API_KEY:-}" ]'
+  case " $JOBS " in *" qwen "*|*" christine "*)
+    need "ANTHROPIC_API_KEY set (qwen, christine perturbations)" '[ -n "${ANTHROPIC_API_KEY:-}" ]';; esac
   need "HF_HOME on the container disk (/root/...)" 'case "${HF_HOME:-}" in /root/*) true;; *) false;; esac'
   need "OUT is Tom's folder on /workspace ($OUT)" 'case "$OUT" in /workspace/tom/*) true;; *) false;; esac'
   need "OUT writable" 'mkdir -p "$OUT" && touch "$OUT/.w" && rm "$OUT/.w"'
@@ -299,6 +314,8 @@ preflight() {
   need "vLLM fp32 patch applied (src.patch_vllm_t4)" "$PY -m src.patch_vllm_t4"
   need "model 1 generations in the clone (6,080 rows)" '[ "$(wc -l < "$M1/generations.jsonl")" -eq 6080 ]'
   need "Christine's kit in the clone (partner_kit_v3.zip)" '[ -s "$KIT_ZIP" ]'
+  case " $JOBS " in *" qwen_trailfix "*)
+    need "model 2 generations at QWEN_SRC (6,080 rows)" '[ "$(wc -l < "$QWEN_SRC/generations.jsonl")" -eq 6080 ]';; esac
   need "code committed (git status clean in src config scripts analysis)" '[ -z "$(git status --porcelain src config scripts analysis)" ]'
   say "commit" "$(git rev-parse --short HEAD) $(git log -1 --format=%s | cut -c1-50)"
   say "jobs" "$JOBS"

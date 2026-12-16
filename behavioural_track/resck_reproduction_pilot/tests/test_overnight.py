@@ -183,3 +183,34 @@ def test_default_job_order():
     text = (PILOT / "scripts" / "run_overnight.sh").read_text()
     jobs = re.search(r'^JOBS=\$\{JOBS:-"([^"]+)"\}', text, re.M).group(1).split()
     assert jobs == ["match13", "christine", "reversed", "qwen", "exampleB", "exampleC", "exampleD", "regen_placebo"]
+
+
+def test_smoke_problems_requires_the_fixed_trail(tmp_path):
+    """Trail fix (16 Dec): a pod on code from before the fix would score with each trace's own trail."""
+    from analysis.overnight_checks import smoke_problems
+
+    (tmp_path / "generations.jsonl").write_text(json.dumps(gen("en")) + "\n")
+    old = [{"intervention": i} for i in ("none", "filler_tok")]  # rows from code without trail_fixed
+    (tmp_path / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in old))
+    assert smoke_problems(tmp_path, ["filler_tok"]) == []
+    assert smoke_problems(tmp_path, ["filler_tok"], "\n\n") == ["2 of 2 score rows not scored with fixed_trail '\\n\\n'"]
+    new = [{**r, "trail_fixed": "\n\n"} for r in old]
+    (tmp_path / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in new))
+    assert smoke_problems(tmp_path, ["filler_tok"], "\n\n") == []
+
+
+def test_trailfix_jobs_are_wired():
+    """Every piece the runner looks up exists for both trailfix jobs, and their configs carry the fixed trail."""
+    import re
+
+    from src.config import RunConfig
+
+    text = (PILOT / "scripts" / "run_overnight.sh").read_text()
+    for job, cfg_path, run in [("gemma_trailfix", "config/runpod_gemma3_4b_trailfix.yaml", "gemma3_4b_trailfix"),
+                               ("qwen_trailfix", "config/runpod_qwen3_4b_trailfix.yaml", "qwen3_4b_trailfix")]:
+        assert re.search(rf"^job_{job}\(\)", text, re.M) and re.search(rf"^smoke_{job}\(\)", text, re.M)
+        assert f"{job}) echo {cfg_path};;" in text and f"{job}) echo {run};;" in text
+        assert re.search(rf"{job}\) echo [0-9.]+;;", text.split("budget_h()")[1].split("usd_of()")[0])
+        cfg = RunConfig.from_yaml(PILOT / cfg_path)
+        assert cfg.name == run and cfg.fixed_trail == "\n\n" and "filler_tok" in cfg.interventions
+        assert not {"mistake_swap", "paraphrase"} & set(cfg.interventions)  # scoring only, no API

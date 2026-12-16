@@ -247,3 +247,63 @@ def test_run_score_records_rows_that_do_not_fit(run_env, tok, monkeypatch, capsy
     assert "skipped 1 rows" in out and "sw  filler_tok_2" in out
     main(run_env)  # resumable: the skipped row is tried again (and skipped again), nothing else redone
     assert len(read_jsonl(run_env.skipped_path)) == 2 and len(read_jsonl(run_env.scores_path)) == len(scored)
+
+
+# -- fixed trail before \boxed{ (Tom, 16 Dec: trail confound; prepared, not yet run on a pod) ----------------
+INLINE = {"cell": "en-en", "item_id": "x/3", "trace_lang": "en", "cot": "\n\nStep 1. The ion is small. So the answer is ",
+          "answer": "A"}  # trail " ": the box sits inline in the sentence
+
+
+def test_build_pieces_fixed_trail(tok):
+    from src.parse import BOX, split_cot
+    from src.run_score import build_pieces
+
+    ids = lambda s: tok(s, add_special_tokens=False)["input_ids"]  # noqa: E731
+    for g in GENS + [INLINE]:
+        g = {**g, "prompt": PROMPT}
+        own, fixed = build_pieces(g, tok), build_pieces(g, tok, "\n\n")
+        lead, core, trail = split_cot(g["cot"])
+        assert lead + core + trail == g["cot"]
+        assert own.tail_ids == ids(trail + BOX) and fixed.tail_ids == ids("\n\n" + BOX)
+        assert own.prefix == fixed.prefix and own.ans_ids == fixed.ans_ids  # only the tail changes
+    assert build_pieces({**INLINE, "prompt": PROMPT}, tok).tail_ids != build_pieces({**INLINE, "prompt": PROMPT}, tok, "\n\n").tail_ids
+
+
+@pytest.mark.parametrize("fixed", [None, "\n\n"])
+def test_run_score_fixed_trail_scores_every_row_with_it(run_env, tiny, tok, fixed):
+    import json
+
+    from src.interventions import cut_point, full_body
+    from src.run_score import build_pieces, main, read_jsonl
+
+    with open(run_env.generations_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({**INLINE, "subtask": "x", "kind": "knowledge", "valid": True, "prompt": PROMPT}) + "\n")
+    from dataclasses import replace
+
+    cfg = replace(run_env, fixed_trail=fixed, interventions=["early_tok_1/3", "filler_tok"])
+    main(cfg)
+    rows = {(r["item_id"], r["intervention"]): r for r in read_jsonl(cfg.scores_path)}
+    assert len(rows) == 3 * 3 and all(r["trail_fixed"] == fixed for r in rows.values())
+    for g in GENS + [INLINE]:
+        p = build_pieces({**g, "prompt": PROMPT}, tok, fixed)
+        for name in ["none", "early_tok_1/3"]:  # branched pass == a fresh pass on prefix[:cut] + the tail used
+            k = p.tt.n_core if name == "none" else cut_point(name, p.tt)
+            ref = tiny.fresh(p.prefix[: len(p.x_ids) + p.tt.n_lead + k] + p.tail_ids, p.ans_ids)
+            assert abs(rows[(g["item_id"], name)]["logz_raw"] - ref.logz_raw) < TOL
+        body, _ = full_body("filler_tok", p.tt, tok)
+        ref = tiny.fresh(p.x_ids + body + p.tail_ids, p.ans_ids)
+        assert abs(rows[(g["item_id"], "filler_tok")]["logz_raw"] - ref.logz_raw) < TOL
+        assert isinstance(rows[(g["item_id"], "none")]["joint_tokenisation_agrees"], bool)
+
+
+def test_load_refuses_mixed_trails(tmp_path):
+    import json
+
+    from analysis.common import load
+
+    row = {"cell": "en-en", "item_id": "x/1", "lang": "en", "trace_source": "self", "intervention": "none"}
+    with open(tmp_path / "scores.jsonl", "w", encoding="utf-8") as f:
+        f.write(json.dumps({**row, "trail_fixed": None}) + "\n")
+        f.write(json.dumps({**row, "intervention": "filler_tok", "trail_fixed": "\n\n"}) + "\n")
+    with pytest.raises(ValueError, match="mix trails"):
+        load([tmp_path], exclude=False)

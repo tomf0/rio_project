@@ -49,7 +49,7 @@ def main(cfg: RunConfig, n: int = 10, tol: float = 1e-3) -> int:
     t_branch = t_fresh = 0.0
     full = []
     for g in gens:
-        p = build_pieces({**g, "answer": g["answer"] if g["valid"] else "A"}, tok)
+        p = build_pieces({**g, "answer": g["answer"] if g["valid"] else "A"}, tok, cfg.fixed_trail)
         ks = [p.tt.n_core] + [cut_point(c, p.tt) for c in CUT]
         lengths = [len(p.x_ids) + p.tt.n_lead + k for k in ks]
         t0 = time.time()

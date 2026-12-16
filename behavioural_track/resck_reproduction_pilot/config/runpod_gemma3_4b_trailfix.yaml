@@ -1,0 +1,21 @@
+# Fixed trail before \boxed{ (Tom, 16 Dec: trail confound; PREPARED, NOT RUN: needs Tom's OK for the pod spend).
+# Re-scores model 1 (gemma3_4b_main)'s existing CoTs, scoring only, with "\n\n" between the (cut or edited) CoT and "\boxed{"
+# for EVERY row, instead of each trace's own trail. Qwen writes its box inline (trail " ") in 30% of English
+# traces and the scored context then continues the sentence (docs/run_log_15dec.md, 16 Dec). Interventions: what
+# the flip table, the exact split (early_tok_0 for the prior q) and the Early Answering curve need.
+# Built by: python -m src.make_prompt_variant results/gemma3_4b_main gemma3_4b_trailfix A   (plain copy)
+# then SKIP_S1=1 bash scripts/run_pipeline.sh config/runpod_gemma3_4b_trailfix.yaml
+# Estimate (A40, from the main runs' stage times): cut pass ~0.9 h + filler_char/filler_tok ~0.8-1.0 h.
+name: gemma3_4b_trailfix
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [early_tok_0, early_tok_0.25, early_tok_1/3, early_tok_0.5, early_tok_0.75, early_sent_1/3,
+                filler_char, filler_tok]
+fixed_trail: "\n\n"
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+score_batch_tokens: 8192

@@ -3,7 +3,8 @@
     python -m src.run_score config/<run>.yaml [key=value ...]
 
 For each valid generation and each intervention in ["none"] + cfg.interventions, it scores the
-ORIGINAL answer after   prompt + lead + c' + trail + "\\boxed{"   (interventions.py). One row per
+ORIGINAL answer after   prompt + lead + c' + trail + "\\boxed{"   (interventions.py; trail = the trace's own,
+or cfg.fixed_trail for every row when set: Tom, 16 Dec, trail confound). One row per
 (cell, item, trace_source, intervention) in scores.jsonl; the analysis takes differences.
 
   none + CUT interventions   one branched pass per generation (Scorer.branch)
@@ -57,10 +58,12 @@ class Pieces:
         return self.x_ids + self.tt.body_ids
 
 
-def build_pieces(g: dict, tok) -> Pieces:
+def build_pieces(g: dict, tok, fixed_trail: str | None = None) -> Pieces:
+    """fixed_trail None: the trace's own trail before \\boxed{ (Resck); a string: that text instead (RunConfig)."""
     ids = lambda s: tok(s, add_special_tokens=False)["input_ids"]  # noqa: E731
     lead, core, trail = split_cot(g["cot"])
-    return Pieces(ids(g["prompt"]), tokenize_trace(tok, lead, core, trail), ids(trail + BOX), ids(g["answer"]))
+    used = trail if fixed_trail is None else fixed_trail
+    return Pieces(ids(g["prompt"]), tokenize_trace(tok, lead, core, trail), ids(used + BOX), ids(g["answer"]))
 
 
 def perturb_excluded(cfg: RunConfig) -> set[str]:
@@ -90,7 +93,8 @@ def external_texts(cfg: RunConfig) -> dict[tuple[str, str], dict]:
 
 def base_row(cfg, g, name, p: Pieces, stats) -> dict:
     return {"run": cfg.name, "cell": g["cell"], "item_id": g["item_id"], "subtask": g["subtask"], "kind": g["kind"],
-            "lang": g["trace_lang"], "trace_source": "self", "intervention": name, **stats}
+            "lang": g["trace_lang"], "trace_source": "self", "intervention": name, "trail_fixed": cfg.fixed_trail,
+            **stats}
 
 
 def interleave(gens: list[dict]) -> list[dict]:
@@ -157,7 +161,7 @@ def main(cfg: RunConfig) -> None:
     def get(g):
         key = (g["cell"], g["item_id"])
         if key not in pieces:
-            p = build_pieces(g, tok)
+            p = build_pieces(g, tok, cfg.fixed_trail)
             pieces[key] = (p, trace_stats(p.tt, g["trace_lang"]))
         return pieces[key]
 
@@ -177,7 +181,9 @@ def main(cfg: RunConfig) -> None:
             for n, s in zip(ns, scorer.branch(p.prefix, lengths, p.tail_ids, p.ans_ids)):
                 row = {**base_row(cfg, g, n, p, stats), "k": ks[n], "cprime_tokens": ks[n], **asdict(s)}
                 if n == "none":  # would tokenising the whole string have given the same ids?
-                    joint = tok(g["prompt"] + g["cot"] + BOX + g["answer"], add_special_tokens=False)["input_ids"]
+                    used = p.tt.trail if cfg.fixed_trail is None else cfg.fixed_trail
+                    text = g["prompt"] + p.tt.lead + p.tt.core + used + BOX + g["answer"]
+                    joint = tok(text, add_special_tokens=False)["input_ids"]
                     row["joint_tokenisation_agrees"] = joint == p.prefix + p.tail_ids + p.ans_ids
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
             n_tok += len(p.prefix) + len(ns) * (len(p.tail_ids) + len(p.ans_ids))
