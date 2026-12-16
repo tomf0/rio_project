@@ -1,0 +1,18 @@
+# Qwen format-example re-score with the fixed trail (Tom, 17 Dec; job set "qwen3_4b_examples": B, C, D; A = qwen3_4b_trailfix
+# + qwen3_4b_trailfix_edits). Model 2's CoTs (qwen3_4b_main) scored under a prompt whose format example is \boxed{B}
+# instead of \boxed{A} (one token), with "\n\n" before \boxed{ for every row. Scoring only: paraphrase uses
+# qwen3_4b_main's existing continuations (copied into the run folder; never regenerated).
+# Built by: python -m src.make_prompt_variant <qwen3_4b_main> qwen3_4b_exampleB B, then copy_edits (scripts/run_overnight.sh)
+# Caveat (as for Gemma): the CoTs and the paraphrase continuations were generated under the \boxed{A} prompt.
+name: qwen3_4b_exampleB
+model: Qwen/Qwen3-4B-Instruct-2507
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [early_tok_0, early_tok_1/3, filler_tok, paraphrase]   # + none (always scored); Tom, 17 Dec: no filler_char
+fixed_trail: "\n\n"
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+score_batch_tokens: 8192

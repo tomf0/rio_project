@@ -77,6 +77,10 @@ def smoke_problems(run_dir: Path, interventions: list[str], fixed_trail: str | N
     for name in ["none"] + [i for i in interventions if i not in API_KINDS]:
         if not scored[name]:
             problems.append(f"no score rows for {name}")
+    for name in [i for i in interventions if i in API_KINDS]:  # edit texts copied in (scoring-only runs, 17 Dec)
+        src = "continuations.jsonl" if name == "paraphrase" else "perturbations.jsonl"
+        if (run_dir / src).exists() and not scored[name]:
+            problems.append(f"no score rows for {name} ({src} is in the run folder)")
     if "regen_placebo" in interventions:
         conts = [r for r in read_jsonl(run_dir / "continuations.jsonl") if r.get("kind") == "regen_placebo"]
         if not any(r.get("valid") for r in conts):

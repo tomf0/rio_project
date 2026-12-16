@@ -26,6 +26,12 @@
 # "\n\n" before \boxed{ (config/runpod_*_trailfix.yaml; QWEN_SRC = model 2's run folder on the volume).
 # Environment: OUT (default /workspace/tom/overnight_15dec), HARD_STOP_S, WATCHDOG_S, WATCHDOG_POLL_S, JOBS, QWEN_SRC,
 # QWEN_MAX_USD (8), CHRISTINE_MAX_USD (4): caps on each Haiku batch's estimate (run_perturb submits only below it).
+# Qwen examples (Tom, 17 Dec): JOBS="qwen_edits qwen_exampleB qwen_exampleC qwen_exampleD" re-scores model 2's CoTs with
+# the fixed trail: qwen_edits = paraphrase + mistake_swap under \boxed{A}; qwen_exampleX = none, early_tok_0,
+# early_tok_1/3, filler_tok, paraphrase under \boxed{X}. Scoring only (score_only: no S1-S3); the edit texts are
+# QWEN_SRC's continuations.jsonl / perturbations.jsonl, copied into each run folder (copy_edits), never regenerated.
+# The preflight refuses to start unless /workspace is its own mount (a volume disk or a network volume): on a pod
+# without one, /workspace is the container disk and every result is wiped when the pod stops (16 Dec).
 # Keys (HF_TOKEN, ANTHROPIC_API_KEY) come from the environment; this script never prints them.
 set -u
 MODE=${1:---run}
@@ -71,17 +77,22 @@ cfg_of() { case $1 in
   qwen) echo config/runpod_qwen3_4b_main.yaml;; exampleB|exampleC|exampleD) echo "config/runpod_gemma3_4b_$1.yaml";;
   christine) echo config/runpod_christine_bf16.yaml;; regen_placebo) echo config/runpod_gemma3_4b_regen_placebo.yaml;;
   gemma_trailfix) echo config/runpod_gemma3_4b_trailfix.yaml;; qwen_trailfix) echo config/runpod_qwen3_4b_trailfix.yaml;;
+  qwen_edits) echo config/runpod_qwen3_4b_trailfix_edits.yaml;;
+  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo "config/runpod_qwen3_4b_${1#qwen_}.yaml";;
   esac; }
 run_of() { case $1 in
   match13) echo gemma3_4b_match13;; reversed) echo gemma3_4b_reversed;; qwen) echo qwen3_4b_main;;
   exampleB|exampleC|exampleD) echo "gemma3_4b_$1";; christine) echo christine_bf16;;
   regen_placebo) echo gemma3_4b_regen_placebo;; gemma_trailfix) echo gemma3_4b_trailfix;;
-  qwen_trailfix) echo qwen3_4b_trailfix;; esac; }
+  qwen_trailfix) echo qwen3_4b_trailfix;; qwen_edits) echo qwen3_4b_trailfix_edits;;
+  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo "qwen3_4b_${1#qwen_}";; esac; }
 budget_h() { case $1 in    # each job's time limit (estimate x ~1.5); never past the hard stop
   match13) echo 2;; reversed) echo 4;; qwen) echo 14;; exampleB|exampleC|exampleD) echo 2;; christine) echo 4;;
-  regen_placebo) echo 2.5;; gemma_trailfix) echo 3;; qwen_trailfix) echo 3.5;; *) echo 1;; esac; }
+  regen_placebo) echo 2.5;; gemma_trailfix) echo 3;; qwen_trailfix) echo 3.5;; qwen_edits) echo 2.75;;
+  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo 3;; *) echo 1;; esac; }
 usd_of() { case $1 in qwen) echo "${QWEN_MAX_USD:-8}";; christine) echo "${CHRISTINE_MAX_USD:-4}";; *) echo 0;; esac; }
-smoke_of() { case $1 in exampleC|exampleD) echo exampleB;; *) echo "$1";; esac; }   # A4 shares exampleB's smoke test
+smoke_of() { case $1 in exampleC|exampleD) echo exampleB;; qwen_exampleC|qwen_exampleD) echo qwen_exampleB;;
+  *) echo "$1";; esac; }   # A4 shares exampleB's smoke test; Qwen's C and D share qwen_exampleB's
 
 set_status() { printf '%s\t%s\t%s\n' "$2" "$3" "$4" > "$STATUS/$1"; }   # name state hours note
 state_of() { [ -f "$STATUS/$1" ] && cut -f1 "$STATUS/$1" || echo "not reached"; }
@@ -178,6 +189,20 @@ score_and_check() {  # $1 = job, $2 = smoke run name: equivalence check, scoring
     && $PY -W ignore -m analysis.data_summary "$RES/$2" >/dev/null \
     && $PY -m analysis.overnight_checks smoke "$RES/$2" "$cfg" name="$2"
 }
+copy_edits() {  # $1 = source run dir, $2 = run name: the source's edit texts into the run folder (kept if present)
+  local f
+  for f in continuations.jsonl perturbations.jsonl perturb_exclude.jsonl; do
+    if [ -s "$1/$f" ] && [ ! -e "$RES/$2/$f" ]; then cp "$1/$f" "$RES/$2/$f" || return 1; fi
+  done
+}
+score_only() {  # $1 = job: scoring check, then S4 on its run folder, stopping 10 min before the job's time limit.
+  # No S1-S3: the generations are a copy and the edit texts are copied, so nothing is generated or sent to the API.
+  local cfg stop; cfg=$(cfg_of "$1")
+  stop=$(awk -v h="$JOB_MAX_H" -v n="$(date +%s)" 'BEGIN { printf "%d", n + h * 3600 - 600 }')
+  $PY -m src.check_scoring "$cfg" n=10 || { echo "SCORING CHECK FAILED: nothing scored"; return 2; }
+  $PY -m src.run_score "$cfg" stop_at="$stop" || return 1
+  $PY -W ignore -m analysis.data_summary "$RES/$(run_of "$1")" >/dev/null || true
+}
 pipeline() {  # $1 = job, $2 = SKIP_S1 (0 | 1), then key=value overrides
   local j=$1 skip=$2; shift 2
   MAX_HOURS=$JOB_MAX_H PERTURB_MAX_USD=$(usd_of "$j") SKIP_S1=$skip bash scripts/run_pipeline.sh "$(cfg_of "$j")" "$@"
@@ -210,6 +235,13 @@ smoke_gemma_trailfix() { $PY -m analysis.overnight_checks subset "$M1" gemma3_4b
   && score_and_check gemma_trailfix gemma3_4b_trailfix_smoke; }
 smoke_qwen_trailfix() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" qwen3_4b_trailfix_smoke per_cell=2 \
   && score_and_check qwen_trailfix qwen3_4b_trailfix_smoke; }
+# Qwen examples (17 Dec): 2 valid traces per language with the edit texts copied; overnight_checks smoke then also
+# requires score rows for each copied edit (paraphrase; mistake_swap for qwen_edits) and the fixed trail on every row
+smoke_qwen_edits() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" qwen3_4b_trailfix_edits_smoke per_cell=2 \
+  && copy_edits "$QWEN_SRC" qwen3_4b_trailfix_edits_smoke && score_and_check qwen_edits qwen3_4b_trailfix_edits_smoke; }
+smoke_qwen_exampleB() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" smoke_source_qwen3_4b per_cell=2 \
+  && build_copy "$RES/smoke_source_qwen3_4b" qwen3_4b_exampleB_smoke B \
+  && copy_edits "$QWEN_SRC" qwen3_4b_exampleB_smoke && score_and_check qwen_exampleB qwen3_4b_exampleB_smoke; }
 
 # ---------------------------------------------------------------- jobs
 job_match13() { build_copy "$M1" gemma3_4b_match13 A && pipeline match13 1; }
@@ -222,6 +254,11 @@ job_christine() { christine_prepare && pipeline christine 1; }
 job_regen_placebo() { build_copy "$M1" gemma3_4b_regen_placebo A && pipeline regen_placebo 1; }
 job_gemma_trailfix() { build_copy "$M1" gemma3_4b_trailfix A && pipeline gemma_trailfix 1; }      # scoring only
 job_qwen_trailfix() { build_copy "$QWEN_SRC" qwen3_4b_trailfix A && pipeline qwen_trailfix 1; }   # scoring only
+job_qwen_edits() { build_copy "$QWEN_SRC" qwen3_4b_trailfix_edits A && copy_edits "$QWEN_SRC" qwen3_4b_trailfix_edits \
+  && score_only qwen_edits; }
+job_qwen_exampleB() { build_copy "$QWEN_SRC" qwen3_4b_exampleB B && copy_edits "$QWEN_SRC" qwen3_4b_exampleB && score_only qwen_exampleB; }
+job_qwen_exampleC() { build_copy "$QWEN_SRC" qwen3_4b_exampleC C && copy_edits "$QWEN_SRC" qwen3_4b_exampleC && score_only qwen_exampleC; }
+job_qwen_exampleD() { build_copy "$QWEN_SRC" qwen3_4b_exampleD D && copy_edits "$QWEN_SRC" qwen3_4b_exampleD && score_only qwen_exampleD; }
 
 # Test jobs for the Mac (DRY_RUN=1 only): what each does is in its name.
 smoke__ok() { echo "smoke ok"; }
@@ -306,6 +343,9 @@ preflight() {
   need "HF_HOME on the container disk (/root/...)" 'case "${HF_HOME:-}" in /root/*) true;; *) false;; esac'
   need "OUT is Tom's folder on /workspace ($OUT)" 'case "$OUT" in /workspace/tom/*) true;; *) false;; esac'
   need "OUT writable" 'mkdir -p "$OUT" && touch "$OUT/.w" && rm "$OUT/.w"'
+  need "/workspace is its own mount (volume disk / network volume), not the container disk" \
+    '[ "$(findmnt -n -o TARGET -T /workspace)" = /workspace ]'
+  say "/workspace mount" "$(findmnt -n -o SOURCE,FSTYPE,SIZE -T /workspace 2>/dev/null | head -1)"
   say "free space: OUT / container disk" "$(df -h "$OUT" 2>/dev/null | awk 'NR==2 {print $4}') / $(df -h /root 2>/dev/null | awk 'NR==2 {print $4}')"
   need "GPU visible (nvidia-smi)" 'nvidia-smi -L'
   say "GPU" "$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null | head -1)"
@@ -314,8 +354,11 @@ preflight() {
   need "vLLM fp32 patch applied (src.patch_vllm_t4)" "$PY -m src.patch_vllm_t4"
   need "model 1 generations in the clone (6,080 rows)" '[ "$(wc -l < "$M1/generations.jsonl")" -eq 6080 ]'
   need "Christine's kit in the clone (partner_kit_v3.zip)" '[ -s "$KIT_ZIP" ]'
-  case " $JOBS " in *" qwen_trailfix "*)
+  case " $JOBS " in *" qwen_trailfix "*|*" qwen_edits "*|*" qwen_example"*)
     need "model 2 generations at QWEN_SRC (6,080 rows)" '[ "$(wc -l < "$QWEN_SRC/generations.jsonl")" -eq 6080 ]';; esac
+  case " $JOBS " in *" qwen_edits "*|*" qwen_example"*)
+    need "model 2 continuations at QWEN_SRC (3,967 rows)" '[ "$(wc -l < "$QWEN_SRC/continuations.jsonl")" -eq 3967 ]'
+    need "model 2 perturbations at QWEN_SRC (7,974 rows)" '[ "$(wc -l < "$QWEN_SRC/perturbations.jsonl")" -eq 7974 ]';; esac
   need "code committed (git status clean in src config scripts analysis)" '[ -z "$(git status --porcelain src config scripts analysis)" ]'
   say "commit" "$(git rev-parse --short HEAD) $(git log -1 --format=%s | cut -c1-50)"
   say "jobs" "$JOBS"

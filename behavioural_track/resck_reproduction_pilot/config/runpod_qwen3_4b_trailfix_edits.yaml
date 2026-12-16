@@ -1,0 +1,17 @@
+# Qwen edit metrics with the fixed trail (Tom, 17 Dec): model 2's paraphrase and mistake_swap texts (qwen3_4b_main's
+# continuations.jsonl and perturbations.jsonl, copied into the run folder; never regenerated) re-scored under the
+# \boxed{A} prompt with "\n\n" before \boxed{ for every row, so Qwen's edit metrics read the answer at the same
+# position as its removal metrics (qwen3_4b_trailfix). Scoring only.
+# Built by: python -m src.make_prompt_variant <qwen3_4b_main> qwen3_4b_trailfix_edits A, then copy_edits
+name: qwen3_4b_trailfix_edits
+model: Qwen/Qwen3-4B-Instruct-2507
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [paraphrase, mistake_swap]
+fixed_trail: "\n\n"
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+score_batch_tokens: 8192

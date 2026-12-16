@@ -307,3 +307,31 @@ def test_load_refuses_mixed_trails(tmp_path):
         f.write(json.dumps({**row, "intervention": "filler_tok", "trail_fixed": "\n\n"}) + "\n")
     with pytest.raises(ValueError, match="mix trails"):
         load([tmp_path], exclude=False)
+
+
+def test_run_score_fixed_trail_scores_copied_edits(run_env, tiny, tok):
+    """Qwen edits (17 Dec): paraphrase and mistake_swap texts copied into a run folder are scored with the fixed
+    trail, each equal to a fresh pass on prompt + tok(lead + c') + tok("\\n\\n\\boxed{")."""
+    import json
+    from dataclasses import replace
+
+    from src.run_score import build_pieces, main, read_jsonl
+
+    texts = {"paraphrase": " The ion is tiny, so", "mistake_swap": " The ion is huge, so"}
+    with open(run_env.generations_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({**INLINE, "subtask": "x", "kind": "knowledge", "valid": True, "prompt": PROMPT}) + "\n")
+    with open(run_env.continuations_path, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"cell": "en-en", "item_id": "x/3", "valid": True, "cprime_core": texts["paraphrase"]}) + "\n")
+    with open(run_env.perturbations_path, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"cell": "en-en", "item_id": "x/3", "kind": "mistake_swap", "custom_id": "m1",
+                            "output": texts["mistake_swap"]}) + "\n")
+    cfg = replace(run_env, fixed_trail="\n\n", interventions=["paraphrase", "mistake_swap"])
+    main(cfg)
+    rows = {(r["item_id"], r["intervention"]): r for r in read_jsonl(cfg.scores_path)}
+    assert {k for k in rows if k[0] == "x/3"} == {("x/3", "none"), ("x/3", "paraphrase"), ("x/3", "mistake_swap")}
+    assert all(r["trail_fixed"] == "\n\n" for r in rows.values())
+    p = build_pieces({**INLINE, "prompt": PROMPT}, tok, "\n\n")
+    for name, c in texts.items():
+        body = tok(p.tt.lead + c, add_special_tokens=False)["input_ids"]
+        ref = tiny.fresh(p.x_ids + body + p.tail_ids, p.ans_ids)
+        assert abs(rows[("x/3", name)]["logz_raw"] - ref.logz_raw) < TOL

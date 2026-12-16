@@ -214,3 +214,69 @@ def test_trailfix_jobs_are_wired():
         cfg = RunConfig.from_yaml(PILOT / cfg_path)
         assert cfg.name == run and cfg.fixed_trail == "\n\n" and "filler_tok" in cfg.interventions
         assert not {"mistake_swap", "paraphrase"} & set(cfg.interventions)  # scoring only, no API
+
+
+def test_smoke_problems_requires_copied_edits_to_be_scored(tmp_path):
+    """Qwen examples (17 Dec): with the edit texts copied in, a smoke run must score them."""
+    from analysis.overnight_checks import smoke_problems
+
+    (tmp_path / "generations.jsonl").write_text(json.dumps(gen("en")) + "\n")
+    rows = [{"intervention": i, "trail_fixed": "\n\n"} for i in ("none", "filler_tok")]
+    (tmp_path / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    ivs = ["filler_tok", "paraphrase", "mistake_swap"]
+    assert smoke_problems(tmp_path, ivs, "\n\n") == []  # no texts in the folder: edits are not expected
+    (tmp_path / "continuations.jsonl").write_text("{}\n")
+    (tmp_path / "perturbations.jsonl").write_text("{}\n")
+    assert smoke_problems(tmp_path, ivs, "\n\n") == [
+        "no score rows for paraphrase (continuations.jsonl is in the run folder)",
+        "no score rows for mistake_swap (perturbations.jsonl is in the run folder)"]
+    rows += [{"intervention": i, "trail_fixed": "\n\n"} for i in ("paraphrase", "mistake_swap")]
+    (tmp_path / "scores.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert smoke_problems(tmp_path, ivs, "\n\n") == []
+
+
+def test_qwen_example_jobs_are_wired():
+    """Qwen examples (17 Dec): every piece the runner looks up exists; configs: fixed trail, scoring only."""
+    import re
+
+    from src.config import RunConfig
+
+    text = (PILOT / "scripts" / "run_overnight.sh").read_text()
+    budgets = text.split("budget_h()")[1].split("usd_of()")[0]
+    jobs = [("qwen_edits", "qwen3_4b_trailfix_edits", ["paraphrase", "mistake_swap"])] + [
+        (f"qwen_example{X}", f"qwen3_4b_example{X}", ["early_tok_0", "early_tok_1/3", "filler_tok", "paraphrase"])
+        for X in "BCD"]
+    for job, run, ivs in jobs:
+        assert re.search(rf"^job_{job}\(\)", text, re.M)
+        body = re.search(rf"^job_{job}\(\).*?}}$", text, re.M | re.S).group(0)
+        assert "copy_edits" in body and "score_only" in body and "pipeline" not in body  # no S1-S3, no API
+        assert re.search(r"qwen_exampleB\|qwen_exampleC\|qwen_exampleD\) echo [0-9.]+;;", budgets)
+        cfg = RunConfig.from_yaml(PILOT / f"config/runpod_qwen3_4b_{run.removeprefix('qwen3_4b_')}.yaml")
+        assert cfg.name == run and cfg.fixed_trail == "\n\n" and cfg.interventions == ivs
+        assert cfg.model == "Qwen/Qwen3-4B-Instruct-2507"
+    assert re.search(r"^smoke_qwen_edits\(\)", text, re.M) and re.search(r"^smoke_qwen_exampleB\(\)", text, re.M)
+    assert "qwen_edits) echo config/runpod_qwen3_4b_trailfix_edits.yaml;;" in text
+    assert 'echo "config/runpod_qwen3_4b_${1#qwen_}.yaml"' in text and 'echo "qwen3_4b_${1#qwen_}"' in text
+
+
+def test_qwen_example_lookups_resolve(tmp_path):
+    """The bash lookups give the right config, run folder and shared smoke test for each Qwen job."""
+    script = f"""
+eval "$(sed -n '/^cfg_of()/,/^usd_of()/p' {SCRIPT})"
+eval "$(sed -n '/^smoke_of()/,/esac; }}/p' {SCRIPT})"
+for j in qwen_edits qwen_exampleB qwen_exampleC qwen_exampleD; do echo "$j $(cfg_of $j) $(run_of $j) $(budget_h $j) $(smoke_of $j)"; done
+"""
+    out = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, check=True).stdout.split("\n")
+    assert out[0] == "qwen_edits config/runpod_qwen3_4b_trailfix_edits.yaml qwen3_4b_trailfix_edits 2.75 qwen_edits"
+    for line, X in zip(out[1:4], "BCD"):
+        assert line == f"qwen_example{X} config/runpod_qwen3_4b_example{X}.yaml qwen3_4b_example{X} 3 qwen_exampleB"
+    for line in out[:4]:
+        assert (PILOT / line.split()[1]).exists()
+
+
+def test_preflight_requires_workspace_mount():
+    """16 Dec: a pod without a volume disk keeps /workspace on the container disk; the preflight must refuse it."""
+    text = (PILOT / "scripts" / "run_overnight.sh").read_text()
+    pre = text.split("preflight() {")[1].split("\n}\n")[0]
+    assert "need \"/workspace is its own mount" in pre
+    assert "[ \"$(findmnt -n -o TARGET -T /workspace)\" = /workspace ]" in pre
