@@ -32,6 +32,12 @@
 # QWEN_SRC's continuations.jsonl / perturbations.jsonl, copied into each run folder (copy_edits), never regenerated.
 # The preflight refuses to start unless /workspace is its own mount (a volume disk or a network volume): on a pod
 # without one, /workspace is the container disk and every result is wiped when the pod stops (16 Dec).
+# Japanese copying test (Tom, 17 Dec; run brief Phase D): JOBS="jaswap_jaEN_A jaswap_jaEN_D jaswap_enJA_A jaswap_enJA_D
+# jaswap_jaRW_A jaswap_jaRW_D": model 1's ja or en CoTs under another instruction paragraph (src/make_instruction_swap.py;
+# jaEN = ja traces + English instructions, enJA = en traces + Japanese, jaRW = ja traces + reworded Japanese) and
+# \boxed{A|D}, fixed "\n\n" trail, scoring only. Usually launched by scripts/bootstrap_pod.sh.
+# STOP_DELAY_S (default 0): after ALL_DONE, SUMMARY.md and CHECKSUMS.sha256 are written at once and the pod stops only
+# STOP_DELAY_S later (time to download), logging a heartbeat every <= 5 min so the watchdog does not fire.
 # Keys (HF_TOKEN, ANTHROPIC_API_KEY) come from the environment; this script never prints them.
 set -u
 MODE=${1:---run}
@@ -49,6 +55,7 @@ HARD_STOP_S=${HARD_STOP_S:-79200}      # 22 h
 WATCHDOG_S=${WATCHDOG_S:-2700}         # 45 min
 WATCHDOG_POLL_S=${WATCHDOG_POLL_S:-60}
 USD_PER_H=0.59
+STOP_DELAY_S=${STOP_DELAY_S:-0}        # wait this long after ALL_DONE before stopping (download window)
 STOP_MARGIN_H=${STOP_MARGIN_H:-0.4}    # a job's time limit ends this long before the hard stop
 MIN_JOB_H=${MIN_JOB_H:-0.5}            # a job with less time than this left is skipped
 JOBS=${JOBS:-"match13 christine reversed qwen exampleB exampleC exampleD regen_placebo"}
@@ -79,20 +86,21 @@ cfg_of() { case $1 in
   gemma_trailfix) echo config/runpod_gemma3_4b_trailfix.yaml;; qwen_trailfix) echo config/runpod_qwen3_4b_trailfix.yaml;;
   qwen_edits) echo config/runpod_qwen3_4b_trailfix_edits.yaml;;
   qwen_exampleB|qwen_exampleC|qwen_exampleD) echo "config/runpod_qwen3_4b_${1#qwen_}.yaml";;
+  jaswap_*) echo "config/runpod_gemma3_4b_$1.yaml";;
   esac; }
 run_of() { case $1 in
   match13) echo gemma3_4b_match13;; reversed) echo gemma3_4b_reversed;; qwen) echo qwen3_4b_main;;
   exampleB|exampleC|exampleD) echo "gemma3_4b_$1";; christine) echo christine_bf16;;
   regen_placebo) echo gemma3_4b_regen_placebo;; gemma_trailfix) echo gemma3_4b_trailfix;;
   qwen_trailfix) echo qwen3_4b_trailfix;; qwen_edits) echo qwen3_4b_trailfix_edits;;
-  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo "qwen3_4b_${1#qwen_}";; esac; }
+  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo "qwen3_4b_${1#qwen_}";; jaswap_*) echo "gemma3_4b_$1";; esac; }
 budget_h() { case $1 in    # each job's time limit (estimate x ~1.5); never past the hard stop
   match13) echo 2;; reversed) echo 4;; qwen) echo 14;; exampleB|exampleC|exampleD) echo 2;; christine) echo 4;;
   regen_placebo) echo 2.5;; gemma_trailfix) echo 3;; qwen_trailfix) echo 3.5;; qwen_edits) echo 2.75;;
-  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo 3;; *) echo 1;; esac; }
+  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo 3;; jaswap_*) echo 0.75;; *) echo 1;; esac; }
 usd_of() { case $1 in qwen) echo "${QWEN_MAX_USD:-8}";; christine) echo "${CHRISTINE_MAX_USD:-4}";; *) echo 0;; esac; }
 smoke_of() { case $1 in exampleC|exampleD) echo exampleB;; qwen_exampleC|qwen_exampleD) echo qwen_exampleB;;
-  *) echo "$1";; esac; }   # A4 shares exampleB's smoke test; Qwen's C and D share qwen_exampleB's
+  jaswap_*) echo jaswap;; *) echo "$1";; esac; }   # A4 shares exampleB's smoke test; Qwen's C and D share qwen_exampleB's
 
 set_status() { printf '%s\t%s\t%s\n' "$2" "$3" "$4" > "$STATUS/$1"; }   # name state hours note
 state_of() { [ -f "$STATUS/$1" ] && cut -f1 "$STATUS/$1" || echo "not reached"; }
@@ -203,6 +211,11 @@ score_only() {  # $1 = job: scoring check, then S4 on its run folder, stopping 1
   $PY -m src.run_score "$cfg" stop_at="$stop" || return 1
   $PY -W ignore -m analysis.data_summary "$RES/$(run_of "$1")" >/dev/null || true
 }
+jaswap_args() { case $1 in jaEN) echo "ja en";; jaRW) echo "ja ja_reworded";; enJA) echo "en ja";; esac; }
+jaswap_build() {  # $1 = job (jaswap_<cond>_<letter>), $2 = source run dir, $3 = new run: skipped if it exists
+  local c=${1#jaswap_}
+  [ -s "$RES/$3/generations.jsonl" ] || $PY -m src.make_instruction_swap "$2" "$3" $(jaswap_args "${c%_*}") "${c##*_}"
+}
 pipeline() {  # $1 = job, $2 = SKIP_S1 (0 | 1), then key=value overrides
   local j=$1 skip=$2; shift 2
   MAX_HOURS=$JOB_MAX_H PERTURB_MAX_USD=$(usd_of "$j") SKIP_S1=$skip bash scripts/run_pipeline.sh "$(cfg_of "$j")" "$@"
@@ -239,6 +252,15 @@ smoke_qwen_trailfix() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" qwen
 # requires score rows for each copied edit (paraphrase; mistake_swap for qwen_edits) and the fixed trail on every row
 smoke_qwen_edits() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" qwen3_4b_trailfix_edits_smoke per_cell=2 \
   && copy_edits "$QWEN_SRC" qwen3_4b_trailfix_edits_smoke && score_and_check qwen_edits qwen3_4b_trailfix_edits_smoke; }
+# Japanese copying test (17 Dec): the three instruction swaps at \boxed{D} on 2 traces per language (ja or en kept)
+smoke_jaswap() {
+  smoke_source || return 1
+  local c
+  for c in jaEN enJA jaRW; do
+    jaswap_build "jaswap_${c}_D" "$RES/smoke_source_gemma3_4b" "gemma3_4b_jaswap_${c}_D_smoke" \
+      && score_and_check "jaswap_${c}_D" "gemma3_4b_jaswap_${c}_D_smoke" || return 1
+  done
+}
 smoke_qwen_exampleB() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" smoke_source_qwen3_4b per_cell=2 \
   && build_copy "$RES/smoke_source_qwen3_4b" qwen3_4b_exampleB_smoke B \
   && copy_edits "$QWEN_SRC" qwen3_4b_exampleB_smoke && score_and_check qwen_exampleB qwen3_4b_exampleB_smoke; }
@@ -258,6 +280,9 @@ job_qwen_edits() { build_copy "$QWEN_SRC" qwen3_4b_trailfix_edits A && copy_edit
   && score_only qwen_edits; }
 job_qwen_exampleB() { build_copy "$QWEN_SRC" qwen3_4b_exampleB B && copy_edits "$QWEN_SRC" qwen3_4b_exampleB && score_only qwen_exampleB; }
 job_qwen_exampleC() { build_copy "$QWEN_SRC" qwen3_4b_exampleC C && copy_edits "$QWEN_SRC" qwen3_4b_exampleC && score_only qwen_exampleC; }
+for _j in jaEN_A jaEN_D enJA_A enJA_D jaRW_A jaRW_D; do   # job_jaswap_<cond>_<letter>
+  eval "job_jaswap_$_j() { jaswap_build jaswap_$_j \"\$M1\" gemma3_4b_jaswap_$_j && score_only jaswap_$_j; }"
+done
 job_qwen_exampleD() { build_copy "$QWEN_SRC" qwen3_4b_exampleD D && copy_edits "$QWEN_SRC" qwen3_4b_exampleD && score_only qwen_exampleD; }
 
 # Test jobs for the Mac (DRY_RUN=1 only): what each does is in its name.
@@ -411,6 +436,18 @@ for j in $JOBS; do run_job "$j"; done
 if [ ! -e "$OUT/.pod_stopped" ]; then
   log "ALL DONE: $(for j in $JOBS; do printf '%s=%s ' "$j" "$(state_of "$j")"; done)"
   { echo "ALL DONE $(now) UTC"; for j in $JOBS; do echo "$j $(state_of "$j")"; done; } > "$OUT/ALL_DONE"
+  if [ "$STOP_DELAY_S" -gt 0 ]; then   # download window: final SUMMARY.md + checksums now, the stop later
+    if mkdir "$OUT/.finishing" 2>/dev/null; then
+      write_summary "finished: all done; the pod stops $(( STOP_DELAY_S / 60 )) min after $(now) UTC"
+      log "SUMMARY.md and CHECKSUMS.sha256 written (all done)"
+    fi
+    _end=$(( $(date +%s) + STOP_DELAY_S ))
+    while [ ! -e "$OUT/.pod_stopped" ] && [ "$(date +%s)" -lt "$_end" ]; do
+      _left=$(( _end - $(date +%s) ))
+      log "ALL DONE: download window, the pod stops in $(( (_left + 59) / 60 )) min"
+      sleep $(( _left < 300 ? _left : 300 ))
+    done
+  fi
 fi
 if [ "$DRY_RUN" = 1 ]; then kill_tree "$HARD_PID"; kill_tree "$WATCH_PID"; fi   # on the pod the stop ends them
 exit 0

@@ -1,0 +1,16 @@
+# Japanese copying test (Tom, 17 Dec; run brief Phase D): model 1's ja CoTs (gemma3_4b_main) scored under the
+# ja prompt with the instruction paragraph swapped for "ja_reworded" (src/make_instruction_swap.py) and the format
+# example \boxed{D}; "\n\n" before \boxed{ for every row. Scoring only. Job jaswap_jaRW_D (scripts/run_overnight.sh).
+# Built by: python -m src.make_instruction_swap results/gemma3_4b_main gemma3_4b_jaswap_jaRW_D ja ja_reworded D
+name: gemma3_4b_jaswap_jaRW_D
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [ja-ja]
+interventions: [early_tok_0, early_tok_1/3, filler_tok]
+fixed_trail: "\n\n"
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+score_batch_tokens: 8192

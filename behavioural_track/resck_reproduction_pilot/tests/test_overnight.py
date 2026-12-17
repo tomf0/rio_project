@@ -280,3 +280,86 @@ def test_preflight_requires_workspace_mount():
     pre = text.split("preflight() {")[1].split("\n}\n")[0]
     assert "need \"/workspace is its own mount" in pre
     assert "[ \"$(findmnt -n -o TARGET -T /workspace)\" = /workspace ]" in pre
+
+
+def test_stop_delay_after_all_done(tmp_path):
+    """17 Dec: with STOP_DELAY_S the final SUMMARY.md and checksums are written at ALL_DONE, the pod stops only after
+    the delay, and the heartbeat keeps the log fresh (the watchdog never fires)."""
+    t0 = time.time()
+    p = run_overnight(tmp_path, "_ok", STOP_DELAY_S="4")
+    assert p.returncode == 0, p.stdout
+    log = (tmp_path / "overnight.log").read_text()
+    assert "SUMMARY.md and CHECKSUMS.sha256 written (all done)" in log and "download window, the pod stops in 1 min" in log
+    assert log.index("ALL DONE") < log.index("download window") < log.index("DRY RUN: runpodctl pod stop")
+    assert log.count("DRY RUN: runpodctl") == 1 and "STOP (script exited (status 0))" in log and "STOP (watchdog" not in log
+    assert "State: finished: all done; the pod stops 0 min after" in (tmp_path / "SUMMARY.md").read_text()
+    assert (tmp_path / "CHECKSUMS.sha256").exists() and time.time() - t0 >= 4
+
+
+def test_no_stop_delay_by_default(tmp_path):
+    p = run_overnight(tmp_path, "_ok")
+    assert p.returncode == 0 and "download window" not in (tmp_path / "overnight.log").read_text()
+
+
+def test_jaswap_jobs_are_wired():
+    """Japanese copying test (17 Dec): lookups, job functions, shared smoke test, configs."""
+    import re
+
+    from src.config import RunConfig
+
+    script = f"""
+eval "$(sed -n '/^cfg_of()/,/^usd_of()/p' {SCRIPT})"
+eval "$(sed -n '/^smoke_of()/,/esac; }}/p' {SCRIPT})"
+eval "$(sed -n '/^jaswap_args()/p' {SCRIPT})"
+for j in jaswap_jaEN_A jaswap_jaEN_D jaswap_enJA_A jaswap_enJA_D jaswap_jaRW_A jaswap_jaRW_D; do
+  c=${{j#jaswap_}}; echo "$j $(cfg_of $j) $(run_of $j) $(budget_h $j) $(smoke_of $j) $(jaswap_args ${{c%_*}}) ${{c##*_}}"
+done
+"""
+    out = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, check=True).stdout.split("\n")[:6]
+    langs = {"jaEN": ("ja", "en"), "enJA": ("en", "ja"), "jaRW": ("ja", "ja_reworded")}
+    for line in out:
+        j, cfg_path, run, budget, smoke, lang, ins, letter = line.split()
+        cond = j.split("_")[1]
+        assert (lang, ins) == langs[cond] and letter == j[-1] and smoke == "jaswap" and float(budget) >= 0.5
+        cfg = RunConfig.from_yaml(PILOT / cfg_path)
+        assert cfg.name == run == f"gemma3_4b_{j}" and cfg.cells == [f"{lang}-{lang}"] and cfg.fixed_trail == "\n\n"
+        assert cfg.interventions == ["early_tok_0", "early_tok_1/3", "filler_tok"] and cfg.model == "google/gemma-3-4b-it"
+    text = SCRIPT.read_text()
+    assert re.search(r"^smoke_jaswap\(\)", text, re.M)
+    defs = subprocess.run(["/bin/bash", "-c", f"""eval "$(sed -n '/^for _j in jaEN_A/,/^done/p' {SCRIPT})"; """
+                           "declare -f job_jaswap_enJA_D"], capture_output=True, text=True, check=True).stdout
+    assert 'jaswap_build jaswap_enJA_D "$M1" gemma3_4b_jaswap_enJA_D' in defs and "score_only jaswap_enJA_D" in defs
+
+
+BOOT = PILOT / "scripts" / "bootstrap_pod.sh"
+
+
+def test_bootstrap_refuses_without_a_volume_disk(tmp_path):
+    """17 Dec: /workspace on the container disk (findmnt says "/") -> refuse before cloning or installing anything."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "findmnt").write_text("#!/bin/sh\necho /\n")
+    (fake / "findmnt").chmod(0o755)
+    (fake / "git").write_text(f"#!/bin/sh\ntouch {tmp_path}/git_called\n")
+    (fake / "git").chmod(0o755)
+    p = subprocess.run(["/bin/bash", str(BOOT), "abc123"], capture_output=True, text=True,
+                       env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"})
+    assert p.returncode == 1 and "REFUSED: /workspace is on '/'" in p.stdout
+    assert not (tmp_path / "git_called").exists()
+
+
+def test_bootstrap_script():
+    """Order and defaults: mount check before clone, the commit pinned, token read hidden from the terminal, the six
+    jaswap jobs (all wired in the runner), the 45-min download window, the runner started with --start."""
+    text = BOOT.read_text()
+    assert subprocess.run(["/bin/bash", "-n", str(BOOT)]).returncode == 0
+    assert text.index("findmnt -n -o TARGET -T /workspace") < text.index("git clone") < text.index("pip install") \
+           < text.index("read -rs") < text.index("run_overnight.sh --start")
+    assert 'checkout -q --detach "$COMMIT"' in text and "< /dev/tty" in text and "STOP_DELAY_S:-2700" in text
+    jobs = text.split('JOBS=${JOBS:-"')[1].split('"')[0].split()
+    assert jobs == ["jaswap_jaEN_A", "jaswap_jaEN_D", "jaswap_enJA_A", "jaswap_enJA_D", "jaswap_jaRW_A", "jaswap_jaRW_D"]
+    for j in jobs:
+        assert (PILOT / f"config/runpod_gemma3_4b_{j}.yaml").exists()
+    import re
+
+    assert not re.search(r"(echo|printf|say)[^\n]*\$\{?HF_TOKEN", text)  # the token is never printed
