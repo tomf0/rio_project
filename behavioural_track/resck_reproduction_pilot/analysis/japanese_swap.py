@@ -37,7 +37,7 @@ import pandas as pd
 from analysis.letter_average import item_scores, letters
 from src.parse import split_cot
 
-IVS = ["early_tok_0", "early_tok_1/3", "filler_tok"]
+IVS = ["none", "early_tok_0", "early_tok_1/3", "filler_tok"]  # none = full trace (copying before any removal)
 COPY_IVS = ["early_tok_1/3", "filler_tok"]  # the primary pool
 LETTERS = ["A", "D"]
 KINDS = ["knowledge", "reasoning"]
@@ -77,7 +77,7 @@ def load_rows(runs: dict) -> pd.DataFrame:
     cache, out = {}, []
     for (lang, ins, X), run in runs.items():
         if run not in cache:
-            cache[run] = letters(run, ("none", *IVS))
+            cache[run] = letters(run, tuple(dict.fromkeys(("none", *IVS))))
         T = cache[run]
         T = T[(T.lang == lang) & T.answer_letter.isin(list("ABCD"))]
         base = T[T.intervention == "none"].set_index(["cell", "item_id"])

@@ -38,6 +38,12 @@
 # \boxed{A|D}, fixed "\n\n" trail, scoring only. Usually launched by scripts/bootstrap_pod.sh.
 # STOP_DELAY_S (default 0): after ALL_DONE, SUMMARY.md and CHECKSUMS.sha256 are written at once and the pod stops only
 # STOP_DELAY_S later (time to download), logging a heartbeat every <= 5 min so the watchdog does not fire.
+# Phase E "genC" (Tom, 17 Dec): JOBS="gemma_edits gemma_exampleC_fix genC" (in this order). gemma_edits =
+# gemma3_4b_trailfix_edits (A traces, A prompt: paraphrase, mistake_swap) and gemma_exampleC_fix (A traces, C prompt:
+# none, early_tok_0, 1/3, filler_tok, filler_char, paraphrase, mistake_swap) are scoring only, with gemma3_4b_main's
+# edit texts copied in (continuations/perturbations from GEMMA_SRC on the volume, perturb_exclude from the clone).
+# genC = gemma3_4b_genC: the full pipeline under \boxed{C} (new CoTs, new Haiku edits below GENC_MAX_USD, default $4,
+# new continuations). Fixed "\n\n" trail throughout.
 # Keys (HF_TOKEN, ANTHROPIC_API_KEY) come from the environment; this script never prints them.
 set -u
 MODE=${1:---run}
@@ -63,6 +69,7 @@ PY=${PY:-python}
 export PYTHONUNBUFFERED=1                                         # job logs grow as they run (the watchdog reads them)
 M1=$PILOT/results/gemma3_4b_main                                  # model 1's generations (in git)
 QWEN_SRC=${QWEN_SRC:-/workspace/tom/overnight_15dec/results/qwen3_4b_main}   # model 2's generations (on the volume)
+GEMMA_SRC=${GEMMA_SRC:-/workspace/tom/inputs/gemma3_4b_main}       # model 1's edit texts (on the volume)
 KIT_ZIP=$PILOT/../partner_kit_v3.zip                              # Christine's kit (in git)
 KIT=$OUT/partner_kit_v3_unzipped/partner_kit_v3
 [ -z "${RUNPOD_POD_ID:-}" ] && [ -r /etc/rp_environment ] && . /etc/rp_environment   # Runpod's env, if a shell lost it
@@ -87,18 +94,24 @@ cfg_of() { case $1 in
   qwen_edits) echo config/runpod_qwen3_4b_trailfix_edits.yaml;;
   qwen_exampleB|qwen_exampleC|qwen_exampleD) echo "config/runpod_qwen3_4b_${1#qwen_}.yaml";;
   jaswap_*) echo "config/runpod_gemma3_4b_$1.yaml";;
+  gemma_edits) echo config/runpod_gemma3_4b_trailfix_edits.yaml;;
+  gemma_exampleC_fix) echo config/runpod_gemma3_4b_exampleC_fix.yaml;; genC) echo config/runpod_gemma3_4b_genC.yaml;;
   esac; }
 run_of() { case $1 in
   match13) echo gemma3_4b_match13;; reversed) echo gemma3_4b_reversed;; qwen) echo qwen3_4b_main;;
   exampleB|exampleC|exampleD) echo "gemma3_4b_$1";; christine) echo christine_bf16;;
   regen_placebo) echo gemma3_4b_regen_placebo;; gemma_trailfix) echo gemma3_4b_trailfix;;
   qwen_trailfix) echo qwen3_4b_trailfix;; qwen_edits) echo qwen3_4b_trailfix_edits;;
-  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo "qwen3_4b_${1#qwen_}";; jaswap_*) echo "gemma3_4b_$1";; esac; }
+  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo "qwen3_4b_${1#qwen_}";; jaswap_*) echo "gemma3_4b_$1";;
+  gemma_edits) echo gemma3_4b_trailfix_edits;; gemma_exampleC_fix) echo gemma3_4b_exampleC_fix;; genC) echo gemma3_4b_genC;;
+  esac; }
 budget_h() { case $1 in    # each job's time limit (estimate x ~1.5); never past the hard stop
   match13) echo 2;; reversed) echo 4;; qwen) echo 14;; exampleB|exampleC|exampleD) echo 2;; christine) echo 4;;
   regen_placebo) echo 2.5;; gemma_trailfix) echo 3;; qwen_trailfix) echo 3.5;; qwen_edits) echo 2.75;;
-  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo 3;; jaswap_*) echo 0.75;; *) echo 1;; esac; }
-usd_of() { case $1 in qwen) echo "${QWEN_MAX_USD:-8}";; christine) echo "${CHRISTINE_MAX_USD:-4}";; *) echo 0;; esac; }
+  qwen_exampleB|qwen_exampleC|qwen_exampleD) echo 3;; jaswap_*) echo 0.75;;
+  gemma_edits) echo 2.25;; gemma_exampleC_fix) echo 3.5;; genC) echo 6.5;; *) echo 1;; esac; }
+usd_of() { case $1 in qwen) echo "${QWEN_MAX_USD:-8}";; christine) echo "${CHRISTINE_MAX_USD:-4}";;
+  genC) echo "${GENC_MAX_USD:-4}";; *) echo 0;; esac; }
 smoke_of() { case $1 in exampleC|exampleD) echo exampleB;; qwen_exampleC|qwen_exampleD) echo qwen_exampleB;;
   jaswap_*) echo jaswap;; *) echo "$1";; esac; }   # A4 shares exampleB's smoke test; Qwen's C and D share qwen_exampleB's
 
@@ -252,6 +265,29 @@ smoke_qwen_trailfix() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" qwen
 # requires score rows for each copied edit (paraphrase; mistake_swap for qwen_edits) and the fixed trail on every row
 smoke_qwen_edits() { $PY -m analysis.overnight_checks subset "$QWEN_SRC" qwen3_4b_trailfix_edits_smoke per_cell=2 \
   && copy_edits "$QWEN_SRC" qwen3_4b_trailfix_edits_smoke && score_and_check qwen_edits qwen3_4b_trailfix_edits_smoke; }
+# Phase E (17 Dec): model 1's edits copied in, A prompt; the same under \boxed{C}; generation under \boxed{C} (8 items
+# per language), a 2-request synchronous Haiku test (the key and the API path, < $0.01), then scoring
+smoke_gemma_edits() { $PY -m analysis.overnight_checks subset "$M1" gemma3_4b_trailfix_edits_smoke per_cell=2 \
+  && copy_edits "$GEMMA_SRC" gemma3_4b_trailfix_edits_smoke && copy_edits "$M1" gemma3_4b_trailfix_edits_smoke \
+  && score_and_check gemma_edits gemma3_4b_trailfix_edits_smoke; }
+smoke_gemma_exampleC_fix() { smoke_source && build_copy "$RES/smoke_source_gemma3_4b" gemma3_4b_exampleC_fix_smoke C \
+  && copy_edits "$GEMMA_SRC" gemma3_4b_exampleC_fix_smoke && copy_edits "$M1" gemma3_4b_exampleC_fix_smoke \
+  && score_and_check gemma_exampleC_fix gemma3_4b_exampleC_fix_smoke; }
+smoke_genC() {
+  $PY -m src.patch_vllm_t4 || return 1
+  $PY -m src.run_generate "$(cfg_of genC)" name=gemma3_4b_genC_smoke n_per_subtask=1 || return 1
+  # 4 synchronous Haiku requests (< $0.01; round robin: paraphrase + mistake_swap in 2 languages), promoted to the smoke
+  # run's perturbations.jsonl so S3 (continuations under the C prompt) and the edit scoring are exercised too
+  local d="$RES/gemma3_4b_genC_smoke"
+  [ -s "$d/perturbations.jsonl" ] || {
+    $PY -m src.run_perturb "$(cfg_of genC)" test n=4 name=gemma3_4b_genC_smoke >/dev/null || return 1
+    cp "$d/perturbations_test.jsonl" "$d/perturbations.jsonl"; }
+  $PY -m src.run_continue "$(cfg_of genC)" name=gemma3_4b_genC_smoke || return 1
+  score_and_check genC gemma3_4b_genC_smoke || return 1
+  for k in paraphrase mistake_swap; do   # the edit path must have produced score rows
+    grep -q "\"intervention\": \"$k\"" "$d/scores.jsonl" || { echo "smoke genC: no $k score rows"; return 1; }
+  done
+}
 # Japanese copying test (17 Dec): the three instruction swaps at \boxed{D} on 2 traces per language (ja or en kept)
 smoke_jaswap() {
   smoke_source || return 1
@@ -283,6 +319,16 @@ job_qwen_exampleC() { build_copy "$QWEN_SRC" qwen3_4b_exampleC C && copy_edits "
 for _j in jaEN_A jaEN_D enJA_A enJA_D jaRW_A jaRW_D; do   # job_jaswap_<cond>_<letter>
   eval "job_jaswap_$_j() { jaswap_build jaswap_$_j \"\$M1\" gemma3_4b_jaswap_$_j && score_only jaswap_$_j; }"
 done
+job_gemma_edits() { build_copy "$M1" gemma3_4b_trailfix_edits A && copy_edits "$GEMMA_SRC" gemma3_4b_trailfix_edits \
+  && copy_edits "$M1" gemma3_4b_trailfix_edits && score_only gemma_edits; }
+job_gemma_exampleC_fix() { build_copy "$M1" gemma3_4b_exampleC_fix C && copy_edits "$GEMMA_SRC" gemma3_4b_exampleC_fix \
+  && copy_edits "$M1" gemma3_4b_exampleC_fix && score_only gemma_exampleC_fix; }
+job_genC() {  # full pipeline; the Haiku estimate and submit lines also go to overnight.log
+  local rc
+  pipeline genC 0; rc=$?
+  grep -h "ESTIMATED COST\|NOT submitted\|\[perturb\] submitted" "$LOGS/genC.log" 2>/dev/null | while IFS= read -r l; do log "genC haiku: $l"; done
+  return $rc
+}
 job_qwen_exampleD() { build_copy "$QWEN_SRC" qwen3_4b_exampleD D && copy_edits "$QWEN_SRC" qwen3_4b_exampleD && score_only qwen_exampleD; }
 
 # Test jobs for the Mac (DRY_RUN=1 only): what each does is in its name.
@@ -363,8 +409,14 @@ preflight() {
   else say "runpodctl can read this pod" "FAILED (stop falls back to REST)"; fi
   need "RUNPOD_API_KEY set (REST fallback)" '[ -n "${RUNPOD_API_KEY:-}" ]'
   need "HF_TOKEN set (Gemma is gated)" '[ -n "${HF_TOKEN:-}" ]'
-  case " $JOBS " in *" qwen "*|*" christine "*)
-    need "ANTHROPIC_API_KEY set (qwen, christine perturbations)" '[ -n "${ANTHROPIC_API_KEY:-}" ]';; esac
+  case " $JOBS " in *" qwen "*|*" christine "*|*" genC "*)
+    need "ANTHROPIC_API_KEY set (qwen, christine, genC perturbations)" '[ -n "${ANTHROPIC_API_KEY:-}" ]'
+    need "python: the Anthropic key works (models.list, no billed call)" "$PY -c 'import anthropic; anthropic.Anthropic().models.list(limit=1)'";; esac
+  case " $JOBS " in *" genC "*) say "genC Haiku cap" "\$${GENC_MAX_USD:-4} (gemma3_4b_main's batch: \$1.39 estimated)";; esac
+  case " $JOBS " in *" gemma_edits "*|*" gemma_exampleC_fix "*)
+    need "model 1 continuations at GEMMA_SRC (5,454 rows)" '[ "$(wc -l < "$GEMMA_SRC/continuations.jsonl")" -eq 5454 ]'
+    need "model 1 perturbations at GEMMA_SRC (10,922 rows)" '[ "$(wc -l < "$GEMMA_SRC/perturbations.jsonl")" -eq 10922 ]'
+    need "model 1 perturb_exclude in the clone (79 rows)" '[ "$(wc -l < "$M1/perturb_exclude.jsonl")" -eq 79 ]';; esac
   need "HF_HOME on the container disk (/root/...)" 'case "${HF_HOME:-}" in /root/*) true;; *) false;; esac'
   need "OUT is Tom's folder on /workspace ($OUT)" 'case "$OUT" in /workspace/tom/*) true;; *) false;; esac'
   need "OUT writable" 'mkdir -p "$OUT" && touch "$OUT/.w" && rm "$OUT/.w"'

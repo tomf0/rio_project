@@ -14,3 +14,4 @@ max_new_tokens: 2048
 n_per_subtask: null
 max_model_len: 6144
 score_batch_tokens: 8192
+prompt_example: B   # the copied prompt's format example (record + smoke check)

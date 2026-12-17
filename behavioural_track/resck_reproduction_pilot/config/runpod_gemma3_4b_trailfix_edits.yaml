@@ -1,0 +1,18 @@
+# Phase E job 1 (Tom, 17 Dec): model 1's edit metrics with the fixed trail, A traces under the A prompt. Scoring only:
+# gemma3_4b_main's paraphrase continuations, mistake_swap perturbations and perturb_exclude copied into the run folder
+# (copy_edits, scripts/run_overnight.sh; never regenerated), "\n\n" before \boxed{ for every row. The A/A baseline for
+# the edit metrics in analysis/genc.py (the removal metrics' A/A baseline is gemma3_4b_trailfix).
+# Built by: python -m src.make_prompt_variant results/gemma3_4b_main gemma3_4b_trailfix_edits A, then copy_edits
+name: gemma3_4b_trailfix_edits
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [paraphrase, mistake_swap]
+fixed_trail: "\n\n"
+prompt_example: A
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+score_batch_tokens: 8192

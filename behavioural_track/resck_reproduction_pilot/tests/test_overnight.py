@@ -363,3 +363,83 @@ def test_bootstrap_script():
     import re
 
     assert not re.search(r"(echo|printf|say)[^\n]*\$\{?HF_TOKEN", text)  # the token is never printed
+
+
+def test_smoke_problems_checks_the_prompt_example(tmp_path):
+    """Phase E (17 Dec): every generation must carry the config's example letter and its prompt \\boxed{X} once."""
+    from analysis.overnight_checks import smoke_problems
+
+    g = {**gen("en"), "prompt": "... like this: \\boxed{A}. ..."}
+    (tmp_path / "generations.jsonl").write_text(json.dumps(g) + "\n")
+    (tmp_path / "scores.jsonl").write_text(json.dumps({"intervention": "none", "trail_fixed": "\n\n"}) + "\n")
+    assert smoke_problems(tmp_path, ["none"], "\n\n", "A") == []  # rows without the field are A (main's code)
+    assert smoke_problems(tmp_path, ["none"], "\n\n", "C") == ["1 of 1 generations not prompted with \\boxed{C} (prompt_example C)"]
+    g = {**g, "prompt": "... like this: \\boxed{C}. ...", "prompt_example": "C"}
+    (tmp_path / "generations.jsonl").write_text(json.dumps(g) + "\n")
+    assert smoke_problems(tmp_path, ["none"], "\n\n", "C") == []
+
+
+def test_genc_jobs_are_wired():
+    """Phase E (17 Dec): lookups, configs, job bodies and the Haiku cap for gemma_edits, gemma_exampleC_fix, genC."""
+    import re
+
+    from src.config import RunConfig
+
+    script = f"""
+eval "$(sed -n '/^cfg_of()/,/^usd_of()/p' {SCRIPT})"
+eval "$(sed -n '/^usd_of()/,/esac; }}/p' {SCRIPT})"
+eval "$(sed -n '/^smoke_of()/,/esac; }}/p' {SCRIPT})"
+for j in gemma_edits gemma_exampleC_fix genC; do echo "$j $(cfg_of $j) $(run_of $j) $(budget_h $j) $(smoke_of $j) $(usd_of $j)"; done
+GENC_MAX_USD=2.5 usd_of genC
+"""
+    out = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, check=True).stdout.split("\n")
+    assert out[:4] == ["gemma_edits config/runpod_gemma3_4b_trailfix_edits.yaml gemma3_4b_trailfix_edits 2.25 gemma_edits 0",
+                       "gemma_exampleC_fix config/runpod_gemma3_4b_exampleC_fix.yaml gemma3_4b_exampleC_fix 3.5 gemma_exampleC_fix 0",
+                       "genC config/runpod_gemma3_4b_genC.yaml gemma3_4b_genC 6.5 genC 4", "2.5"]
+    main = RunConfig.from_yaml(PILOT / "config/runpod_gemma3_4b_main.yaml")
+    removal = ["early_tok_0", "early_tok_1/3", "filler_tok", "filler_char", "paraphrase", "mistake_swap"]
+    for line, X, ivs in zip(out[:3], "ACC", [["paraphrase", "mistake_swap"], removal, removal]):
+        cfg = RunConfig.from_yaml(PILOT / line.split()[1])
+        assert cfg.name == line.split()[2] and cfg.prompt_example == X and cfg.fixed_trail == "\n\n"
+        assert cfg.interventions == ivs and cfg.model == main.model == "google/gemma-3-4b-it" and cfg.dtype == main.dtype
+    genc = RunConfig.from_yaml(PILOT / "config/runpod_gemma3_4b_genC.yaml")
+    same = ["model", "dtype", "cells", "max_new_tokens", "temperature", "perturb_model", "paraphrase_frac", "n_per_subtask"]
+    assert all(getattr(genc, f) == getattr(main, f) for f in same if hasattr(main, f))
+    text = SCRIPT.read_text()
+    body = lambda j: re.search(rf"^job_{j}\(\).*?}}$", text, re.M | re.S).group(0)
+    for j, X in [("gemma_edits", "A"), ("gemma_exampleC_fix", "C")]:
+        b = body(j)
+        assert f'build_copy "$M1" {"gemma3_4b_trailfix_edits" if X == "A" else "gemma3_4b_exampleC_fix"} {X}' in b
+        assert 'copy_edits "$GEMMA_SRC"' in b and 'copy_edits "$M1"' in b and "score_only" in b and "pipeline" not in b
+    assert "pipeline genC 0" in body("genC")
+    smoke = re.search(r"^smoke_genC\(\).*?^}$", text, re.M | re.S).group(0)
+    assert "run_generate" in smoke and "test n=4" in smoke and "run_continue" in smoke and "submit" not in smoke
+
+
+def test_bootstrap_genC_preset(tmp_path):
+    """genC preset: its jobs and 12 h stop; without gemma3_4b_main's edit texts on the volume it refuses before cloning;
+    the Anthropic key is read hidden and never printed."""
+    import re
+
+    text = BOOT.read_text()
+    genc = text.split("genC)   export")[1].split(";;")[0]
+    assert '"gemma_edits gemma_exampleC_fix genC"' in genc and "HARD_STOP_S:-43200" in genc and "GENC_MAX_USD:-4" in genc
+    assert text.index("sha256sum -c") < text.index("git clone")
+    assert 'read -rs -p "Paste ANTHROPIC_API_KEY' in text and not re.search(r"(echo|printf|say)[^\n]*\$\{?ANTHROPIC", text)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "findmnt").write_text("#!/bin/sh\necho /workspace\n")
+    (fake / "git").write_text(f"#!/bin/sh\ntouch {tmp_path}/git_called\n")
+    for f in ("findmnt", "git"):
+        (fake / f).chmod(0o755)
+    env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "GEMMA_SRC": str(tmp_path / "missing")}
+    p = subprocess.run(["/bin/bash", str(BOOT), "abc123", "genC"], capture_output=True, text=True, env=env)
+    assert p.returncode == 1 and "REFUSED: upload gemma_main_edits.tgz" in p.stdout and not (tmp_path / "git_called").exists()
+    src = tmp_path / "src"  # present but different files: the checksums refuse
+    src.mkdir()
+    for f in ("continuations.jsonl", "perturbations.jsonl"):
+        (src / f).write_text("{}\n")
+    p = subprocess.run(["/bin/bash", str(BOOT), "abc123", "genC"], capture_output=True, text=True, env={**env, "GEMMA_SRC": str(src)})
+    assert p.returncode == 1 and "REFUSED: checksums differ" in p.stdout and not (tmp_path / "git_called").exists()
+    p = subprocess.run(["/bin/bash", str(BOOT), "abc123", "nope"], capture_output=True, text=True, env=env)
+    assert p.returncode == 2 and "unknown preset" in p.stdout

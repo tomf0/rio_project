@@ -1,0 +1,21 @@
+# Phase E job 3 (Tom, 17 Dec): new CoTs generated under the \boxed{C} prompt (C traces, C prompt), full pipeline
+# (scripts/run_pipeline.sh): S1 generate, scoring check, S2 Haiku edits (same model and prompts as gemma3_4b_main;
+# batch submitted only below the cap, GENC_MAX_USD in scripts/run_overnight.sh, default $4), S3 continuations under
+# the C prompt (the stored prompt), S4 with "\n\n" before \boxed{ for every row. Generation settings as
+# gemma3_4b_main: greedy (temperature 0), 2,048 new tokens, fp32, vLLM with the fp32 patch.
+name: gemma3_4b_genC
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [early_tok_0, early_tok_1/3, filler_tok, filler_char, paraphrase, mistake_swap]
+fixed_trail: "\n\n"
+prompt_example: C
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+vllm_gpu_mem: 0.90
+score_batch_tokens: 8192
+perturb_model: claude-haiku-5-5
+perturb_max_usd: null      # passed by the runner (GENC_MAX_USD, default 4)

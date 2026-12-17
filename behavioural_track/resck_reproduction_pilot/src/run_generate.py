@@ -10,6 +10,8 @@ Option order (brief 15 Dec, A3): with option_order = "reversed" every item's opt
 (labels kept) and gold remapped. Every row records option_order, option_map (old letter -> new letter of
 the same content), gold_original (gold in the original order) and refers_to_options (data/
 refers_to_options.csv: options that name other options, left out of the reversal analysis).
+Format example (Phase E, 17 Dec): cfg.prompt_example (default "A") is the letter in "like this: \boxed{X}"; every row
+records prompt_example and cot_prompt_example (both X: the CoT is written under that prompt).
 """
 
 from __future__ import annotations
@@ -51,7 +53,7 @@ def main(cfg: RunConfig) -> None:
     with open(out_path, "a", encoding="utf-8") as out:
         for start in range(0, len(todo), step):
             batch = todo[start : start + step]
-            prompts = [build_prompt(tok, it.text, cell) for cell, it in batch]
+            prompts = [build_prompt(tok, it.text, cell, cfg.prompt_example) for cell, it in batch]
             t0 = time.time()
             gens = backend.generate([p for p, _ in prompts])
             for (cell, it), (prompt, trigger), g in zip(batch, prompts, gens):
@@ -64,6 +66,9 @@ def main(cfg: RunConfig) -> None:
                     "gold_original": next(o for o, n in option_map.items() if n == it.gold),
                     "refers_to_options": it.item_id in refers,
                     "prompt": prompt, "trigger": trigger,
+                    # the format example's letter; the CoT is generated under it (src/make_prompt_variant.py
+                    # copies keep cot_prompt_example "A" and change prompt_example)
+                    "prompt_example": cfg.prompt_example, "cot_prompt_example": cfg.prompt_example,
                     "n_prompt_tokens": len(tok(prompt, add_special_tokens=False)["input_ids"]),
                     "generated": g.text, "n_tokens": g.n_tokens, "finish_reason": g.finish_reason,
                     # does re-tokenising the text give the model's own tokens? (scoring re-tokenises)

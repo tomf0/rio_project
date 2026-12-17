@@ -9,6 +9,7 @@ dtype: float32
 tensor_parallel: 1
 cells: [en-en]
 interventions: [early_tok_0, early_tok_1/3, filler_tok]
+prompt_example: D   # the copied prompt's format example (record + smoke check; src/make_instruction_swap.py sets it)
 fixed_trail: "\n\n"
 max_new_tokens: 2048
 n_per_subtask: null

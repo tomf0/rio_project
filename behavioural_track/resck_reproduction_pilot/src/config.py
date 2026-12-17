@@ -38,6 +38,10 @@ class RunConfig:
     # is used for EVERY row of the run (none, cut, full and external interventions), so no row inherits the trace's
     # inline vs own-line box. Rows record it as trail_fixed; analysis.common.load refuses to mix the two.
     fixed_trail: str | None = None
+    # The format example's letter in the generation prompt ("like this: \boxed{A}"; Tom, 17 Dec, Phase E genC).
+    # Only S1 builds prompts: S3 and S4 use the prompt stored on each generation row. Copied runs set the letter with
+    # src/make_prompt_variant.py instead, and give it here only for the record and the smoke checks.
+    prompt_example: str = "A"
     tensor_parallel: int = 1
     batch_size: int = 4  # hf generation only
     max_model_len: int = 4096

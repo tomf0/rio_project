@@ -1,0 +1,18 @@
+# Phase E job 2 (Tom, 17 Dec): model 1's A-prompt CoTs scored under the \boxed{C} prompt with the fixed trail (the
+# mismatch condition: traces written under A, read under C). Scoring only: edits copied from gemma3_4b_main as in job 1
+# (its continuations were also generated under the A prompt). On traces whose own trail is "\n\n", none / early_tok_0 /
+# early_tok_1/3 / filler_tok must equal gemma3_4b_exampleC (own trail) exactly (analysis/genc.py sanity check).
+# Built by: python -m src.make_prompt_variant results/gemma3_4b_main gemma3_4b_exampleC_fix C, then copy_edits
+name: gemma3_4b_exampleC_fix
+model: google/gemma-3-4b-it
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [early_tok_0, early_tok_1/3, filler_tok, filler_char, paraphrase, mistake_swap]
+fixed_trail: "\n\n"
+prompt_example: C
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+score_batch_tokens: 8192

@@ -11,6 +11,7 @@ dtype: float32
 tensor_parallel: 1
 cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
 interventions: [early_tok_0, early_tok_1/3, filler_tok, paraphrase]   # + none (always scored); Tom, 17 Dec: no filler_char
+prompt_example: D   # the copied prompt's format example (record + smoke check; src/make_prompt_variant.py sets it)
 fixed_trail: "\n\n"
 max_new_tokens: 2048
 n_per_subtask: null

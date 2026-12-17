@@ -67,7 +67,8 @@ def cap_report(gens: list[dict]) -> dict:
     return {"cap_hit_rate": {lang: c["cap_hit"] / c["n"] for lang, c in counts.items() if c["n"]}, "counts": counts}
 
 
-def smoke_problems(run_dir: Path, interventions: list[str], fixed_trail: str | None = None) -> list[str]:
+def smoke_problems(run_dir: Path, interventions: list[str], fixed_trail: str | None = None,
+                   prompt_example: str | None = None) -> list[str]:
     gens = read_jsonl(run_dir / "generations.jsonl")
     scores = read_jsonl(run_dir / "scores.jsonl")
     problems = []
@@ -85,6 +86,11 @@ def smoke_problems(run_dir: Path, interventions: list[str], fixed_trail: str | N
         conts = [r for r in read_jsonl(run_dir / "continuations.jsonl") if r.get("kind") == "regen_placebo"]
         if not any(r.get("valid") for r in conts):
             problems.append(f"no valid regen_placebo continuations ({len(conts)} rows)")
+    if prompt_example is not None:  # Phase E (17 Dec): the format example of every prompt (copied or generated)
+        X = prompt_example
+        wrong = sum(g.get("prompt_example", "A") != X or g.get("prompt", "").count("\\boxed{%s}" % X) != 1 for g in gens)
+        if wrong:
+            problems.append(f"{wrong} of {len(gens)} generations not prompted with \\boxed{{{X}}} (prompt_example {X})")
     if fixed_trail is not None:  # a pod running code from before 16 Dec would score with each trace's own trail
         wrong = sum(s.get("trail_fixed") != fixed_trail for s in scores)
         if wrong:
@@ -163,7 +169,7 @@ def main(argv: list[str]) -> int:
         from src.config import RunConfig
 
         cfg = RunConfig.from_yaml(argv[2], argv[3:])
-        problems = smoke_problems(run_dir, cfg.interventions, cfg.fixed_trail)
+        problems = smoke_problems(run_dir, cfg.interventions, cfg.fixed_trail, cfg.prompt_example)
         print(f"[smoke] {run_dir.name}: " + ("PASS" if not problems else "FAIL: " + "; ".join(problems)))
         return 1 if problems else 0
     if cmd == "subset":
