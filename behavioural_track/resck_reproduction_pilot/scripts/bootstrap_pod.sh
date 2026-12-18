@@ -48,7 +48,8 @@ case " $JOBS " in *" gemma_edits "*|*" gemma_exampleC_fix "*)
   say "1b/7 gemma3_4b_main's edit texts at $GEMMA_SRC"
   if [ ! -s "$GEMMA_SRC/continuations.jsonl" ] || [ ! -s "$GEMMA_SRC/perturbations.jsonl" ]; then
     [ -s "$GEMMA_TGZ" ] || { say "REFUSED: upload gemma_main_edits.tgz to /workspace/tom/inputs/ (Jupyter), then rerun"; exit 1; }
-    tar -xzf "$GEMMA_TGZ" -C "$(dirname "$GEMMA_SRC")"
+    # a global volume (fuse.geesefs) refuses chown/chmod/utime: don't restore owner, mode or mtime (18 Dec)
+    tar --no-same-owner --no-same-permissions -m -xzf "$GEMMA_TGZ" -C "$(dirname "$GEMMA_SRC")"
   fi
   echo "$SHA_CONT  $GEMMA_SRC/continuations.jsonl
 $SHA_PERT  $GEMMA_SRC/perturbations.jsonl" | sha256sum -c - || { say "REFUSED: checksums differ"; exit 1; };;

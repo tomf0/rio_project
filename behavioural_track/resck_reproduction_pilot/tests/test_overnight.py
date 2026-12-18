@@ -425,6 +425,7 @@ def test_bootstrap_genC_preset(tmp_path):
     genc = text.split("genC)   export")[1].split(";;")[0]
     assert '"gemma_edits gemma_exampleC_fix genC"' in genc and "HARD_STOP_S:-43200" in genc and "GENC_MAX_USD:-4" in genc
     assert text.index("sha256sum -c") < text.index("git clone")
+    assert "tar --no-same-owner --no-same-permissions -m -xzf" in text  # geesefs refuses chown/chmod/utime (18 Dec)
     assert 'read -rs -p "Paste ANTHROPIC_API_KEY' in text and not re.search(r"(echo|printf|say)[^\n]*\$\{?ANTHROPIC", text)
     fake = tmp_path / "bin"
     fake.mkdir()
