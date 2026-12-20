@@ -14,6 +14,7 @@
 #
 # Several GPUs in CUDA_VISIBLE_DEVICES: the languages are shared out between them. Re-running resumes.
 set -euo pipefail
+export HF_HUB_ENABLE_HF_TRANSFER=0   # Runpod images turn this on, but hf_transfer is not installed here
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 KIT_ZIP=$HERE/../partner_kit_v3.zip
 OUT=${OUT:?set OUT}

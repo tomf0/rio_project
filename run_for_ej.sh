@@ -10,6 +10,7 @@
 #
 # Needs about 80 GB of disk. Re-running the same line resumes. Results and logs go to ej_results/.
 set -euo pipefail
+export HF_HUB_ENABLE_HF_TRANSFER=0   # Runpod images turn this on, but hf_transfer is not installed in our environments
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PILOT=$ROOT/behavioural_track/resck_reproduction_pilot
 GEMMA_RUN=$ROOT/behavioural_track/parametric_promptC/run.sh   # Christine's entry point
