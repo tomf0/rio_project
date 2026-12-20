@@ -1,0 +1,19 @@
+# Qwen traces written AND scored under the \boxed{C} prompt: the second-model version of runpod_gemma3_4b_genC.yaml
+# (Tom, 20 Dec). Compare with qwen3_4b_trailfix (traces and prompt under A, same fixed "\n\n" before the box).
+# Generation settings as qwen3_4b_main: greedy, 2,048 new tokens, fp32, all 760 items per language.
+# No paraphrase or mistake_swap, so no API key is needed. Qwen is not gated, so no HF_TOKEN either.
+# Run by ../../run_for_ej.sh
+name: qwen3_4b_genC
+model: Qwen/Qwen3-4B-Instruct-2507
+backend: vllm
+dtype: float32
+tensor_parallel: 1
+cells: [en-en, es-es, zh-zh, ja-ja, ar-ar, bn-bn, sw-sw, yo-yo]
+interventions: [early_tok_0, early_tok_1/3, filler_tok]
+fixed_trail: "\n\n"
+prompt_example: C
+max_new_tokens: 2048
+n_per_subtask: null
+max_model_len: 6144
+vllm_gpu_mem: 0.90
+score_batch_tokens: 8192
