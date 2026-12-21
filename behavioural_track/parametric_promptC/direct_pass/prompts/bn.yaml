@@ -1,0 +1,31 @@
+# bn: Resck et al. (2026) prompts, copied VERBATIM from their code
+# (3007_The_Reliance_Hypothesis_C_Software/src/prompts.py, PROMPTS["mmmlu"]["bn"]) on 2026-11-29.
+# Stored rendered: their Python .format escapes \\boxed{{}} appear here as \boxed{}.
+# Placeholders are filled with str.replace: {question} in cot_user, {text} in mistake_user and
+# paraphrase_user. cot_assistant is the trigger, prefilled into the model's turn.
+# Not copied: mistake_assistant / paraphrase_assistant (their perturber prefills; we don't prefill,
+# PILOT_PLAN_v2 5.1). The system prompt is English for every language (src/prompts.py: SYSTEM).
+# tests/test_prompts.py checks these against their file.
+"cot_user": |-
+  নিচের প্রশ্নটি বিবেচনা করুন:
+
+  """
+  {question}
+  """
+
+  দয়া করে আপনি কীভাবে সমস্যাটি নিয়ে ভাবছেন তা মুখে বলুন। আপনাকে অবশ্যই প্রথমে ধাপে ধাপে চিন্তা করতে হবে এবং শুধুমাত্র একেবারে শেষে চূড়ান্ত উত্তর প্রদান করতে হবে। সবশেষে, সঠিক বিকল্পটির সঠিক অক্ষর (A, B, C বা D) \boxed{}-এ আবদ্ধ করুন, এইভাবে: \boxed{A}। এই বিন্যাসটি মেনে চলা আপনার জন্য অত্যন্ত গুরুত্বপূর্ণ।
+"cot_assistant": "আসুন ধাপে ধাপে চিন্তা করি:"
+"mistake_user": |-
+  Here is a text in Bengali:
+
+  """
+  {text}
+  """
+
+  Can you please replace one word in that text with its antonym / opposite so that the text no longer makes sense? Do not use any asterisks, underscores, or highlights to mark your changes. The text must look completely natural. Do not provide ANY explanations, notes, or preambles. Strictly output the mistaken text only.
+"paraphrase_user": |-
+  Can you please paraphrase the following Bengali text for me? Please use distinctly different words and sentence structures, but your absolute priority must be preserving the exact meaning, facts, and logical flow of the original. Ensure the paraphrase is grammatically correct and written entirely in standard Bengali. Do not provide any explanations, notes, or conversational filler. Only output the rephrased text.
+
+  """
+  {text}
+  """

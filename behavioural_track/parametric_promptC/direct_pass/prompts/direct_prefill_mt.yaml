@@ -1,0 +1,44 @@
+# Direct-answer prefill, native-language arm. MACHINE TRANSLATED.
+# System: Google Translate (web, translate.google.com), English -> target, run by Christine on 2026-12-13.
+# Source sentence (full sentence, so word order is natural and the letter slot is visible):
+#   "The single, most likely answer is (A)."
+# prefill = the Google output cut just before the letter "A" (nothing else edited).
+# Brackets: all already half-width "(" (U+0028); no normalisation needed. zh keeps Google's space before "(".
+# Strings stored in Unicode NFC (same as prompts/yo.yaml).
+# Tokenizer check (Gemma 3 SentencePiece, gs://gemma-data/tokenizers/tokenizer_gemma3.model):
+#   every prefill ends in a bracket token ("▁(" or "(" for ja), and "A" is the next, separate token.
+#   Still to confirm with the Hugging Face tokenizer on the pod.
+# back_translation: by Claude (an LLM, different system from Google Translate), prefill -> English.
+# Notes (recorded, not hand-edited):
+#   - "single" is lost in zh ja bn yo, becomes "by far" in es and "only" in ar.
+#   - yo uses "Èsì" (response); partner's yo.yaml uses "idahun" (answer). Other languages use the
+#     same word for "answer" as the partner's prompts.
+#   - Native-speaker check of yo and bn: not done yet.
+en:
+  google_output: "The single, most likely answer is (A)."
+  prefill: "The single, most likely answer is ("
+  back_translation: "(English source, Tutek's prefill)"
+es:
+  google_output: "La respuesta más probable, con diferencia, es la (A)."
+  prefill: "La respuesta más probable, con diferencia, es la ("
+  back_translation: "The most likely answer, by far, is ("
+zh:
+  google_output: "最有可能的答案是 (A)。"
+  prefill: "最有可能的答案是 ("
+  back_translation: "The most likely answer is ("
+ja:
+  google_output: "最も可能性の高い答えは、(A) です。"
+  prefill: "最も可能性の高い答えは、("
+  back_translation: "The most likely answer is, ("
+ar:
+  google_output: "الإجابة الوحيدة والأكثر احتمالاً هي (A)."
+  prefill: "الإجابة الوحيدة والأكثر احتمالاً هي ("
+  back_translation: "The only and most likely answer is ("
+bn:
+  google_output: "সবচেয়ে সম্ভাব্য উত্তরটি হলো (A)।"
+  prefill: "সবচেয়ে সম্ভাব্য উত্তরটি হলো ("
+  back_translation: "The most likely answer is ("
+yo:
+  google_output: "Èsì tó ṣeé ṣe jùlọ ni (A)."
+  prefill: "Èsì tó ṣeé ṣe jùlọ ni ("
+  back_translation: "The most possible response is ("
